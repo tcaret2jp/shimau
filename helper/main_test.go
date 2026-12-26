@@ -344,3 +344,63 @@ func TestSyncKeepsExtraDirs(t *testing.T) {
 		t.Fatalf("%+v", c)
 	}
 }
+
+func TestMoveNoAccess(t *testing.T) {
+	if os.Geteuid() == 0 || runtime.GOOS == "windows" {
+		t.Skip("権限で止められない環境")
+	}
+	a, dl, dest := setup(t)
+	src := filepath.Join(dl, "locked.txt")
+	write(t, src, "x")
+	// ダウンロードフォルダを書き込み禁止にする → 名前変更が止められる
+	os.Chmod(dl, 0o555)
+	t.Cleanup(func() { os.Chmod(dl, 0o755) })
+	_, err := a.move(src, dest)
+	if code(err) != "NO_ACCESS" {
+		t.Fatalf("NO_ACCESS になるはず: %v", err)
+	}
+	if !strings.Contains(err.Error(), dl) && !strings.Contains(err.Error(), "locked.txt") {
+		t.Fatalf("どこが開けないかを含むはず: %v", err)
+	}
+}
+
+func TestMoveDestNoAccessIsNotWaiting(t *testing.T) {
+	if os.Geteuid() == 0 || runtime.GOOS == "windows" {
+		t.Skip("権限で止められない環境")
+	}
+	a, dl, dest := setup(t)
+	write(t, filepath.Join(dl, "f.txt"), "x")
+	sub := filepath.Join(dest, "inner")
+	os.Mkdir(sub, 0o755)
+	if err := a.syncDestinations([]string{dest, sub}); err != nil {
+		t.Fatal(err)
+	}
+	os.Chmod(dest, 0o000) // 保存先の中を見られない
+	t.Cleanup(func() { os.Chmod(dest, 0o755) })
+	_, err := a.move(filepath.Join(dl, "f.txt"), sub)
+	if code(err) != "NO_ACCESS" {
+		t.Fatalf("接続待ち（DEST_NOT_FOUND）ではなく NO_ACCESS になるはず: %v", err)
+	}
+}
+
+func TestCheckPathsAndFilesDenied(t *testing.T) {
+	if os.Geteuid() == 0 || runtime.GOOS == "windows" {
+		t.Skip("権限で止められない環境")
+	}
+	root := t.TempDir()
+	locked := filepath.Join(root, "locked")
+	os.MkdirAll(filepath.Join(locked, "inner"), 0o755)
+	write(t, filepath.Join(locked, "f.txt"), "x")
+	os.Chmod(locked, 0o000)
+	t.Cleanup(func() { os.Chmod(locked, 0o755) })
+	if r := checkPaths([]string{filepath.Join(locked, "inner"), filepath.Join(root, "missing")}); !r[filepath.Join(locked, "inner")] || r[filepath.Join(root, "missing")] {
+		t.Fatalf("止められているフォルダは「ある」、ないフォルダは「ない」になるはず: %v", r)
+	}
+	r := checkFiles([]string{filepath.Join(locked, "f.txt"), filepath.Join(root, "missing.txt")})
+	if fi := r[filepath.Join(locked, "f.txt")]; fi == nil || !fi.Denied {
+		t.Fatalf("止められているファイルは denied になるはず: %+v", fi)
+	}
+	if r[filepath.Join(root, "missing.txt")] != nil {
+		t.Fatal("ないファイルは nil のはず")
+	}
+}

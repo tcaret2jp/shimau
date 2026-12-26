@@ -15,9 +15,10 @@ import (
 	"log"
 	"os"
 	"runtime"
+	"strings"
 )
 
-const version = "0.3.1"
+const version = "0.3.2"
 
 // 受け取るメッセージの上限（Chrome → ホストは最大 64MiB だが、ここでは十分小さくてよい）
 const maxMessage = 1 << 20
@@ -51,6 +52,11 @@ func main() {
 	log.SetPrefix("shimau-helper: ")
 	if len(os.Args) > 1 && (os.Args[1] == "--version" || os.Args[1] == "-v") {
 		fmt.Printf("shimau-helper %s (%s/%s)\n", version, runtime.GOOS, runtime.GOARCH)
+		return
+	}
+	// Mac：アクセスの確認（macOS の許可の確認を出す）。インストール後・更新後・拡張機能の「許可する」から、アプリとして開かれる
+	if hasArg(os.Args, "--grant") {
+		grantAccess(hasArg(os.Args, "--quiet"), argValue(os.Args, "--result="))
 		return
 	}
 	// ダブルクリックで開かれたとき（Brave からの起動ではないとき）はインストーラーとして動く
@@ -123,6 +129,10 @@ func (a *app) handle(req request) map[string]any {
 	case "openFolder":
 		err = openFolder(req.Path, req.Reveal)
 		out = map[string]any{}
+	case "requestAccess":
+		// Mac：ヘルパーをアプリとして開き、macOS の許可の確認を出す（Brave から起動されたヘルパーは確認を出せないため）
+		err = requestAccess()
+		out = map[string]any{}
 	default:
 		err = errc("BAD_REQUEST", "不明なコマンド: %q", req.Cmd)
 	}
@@ -135,6 +145,25 @@ func (a *app) handle(req request) map[string]any {
 	}
 	out["ok"] = true
 	return out
+}
+
+func hasArg(args []string, name string) bool {
+	for _, a := range args[1:] {
+		if a == name {
+			return true
+		}
+	}
+	return false
+}
+
+// argValue は "--name=値" の値。なければ空文字
+func argValue(args []string, prefix string) string {
+	for _, a := range args[1:] {
+		if strings.HasPrefix(a, prefix) {
+			return a[len(prefix):]
+		}
+	}
+	return ""
 }
 
 func errorResponse(err error) map[string]any {

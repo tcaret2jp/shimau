@@ -86,6 +86,13 @@ def main():
         "LSMinimumSystemVersion": "11.0",
         "LSUIElement": True,  # Dock にアイコンを出さない（ダイアログだけ出して終わる）
         "NSHighResolutionCapable": True,
+        # macOS がフォルダへのアクセスを確かめるときに出す説明（2026-12-26。これがないと確認が出ず、止められたままになる）
+        "NSDownloadsFolderUsageDescription": "ダウンロードしたファイルを、登録した保存先へ移動するために使います。",
+        "NSDocumentsFolderUsageDescription": "書類フォルダの中にある保存先へ、ダウンロードしたファイルを移動するために使います。",
+        "NSDesktopFolderUsageDescription": "デスクトップにある保存先へ、ダウンロードしたファイルを移動するために使います。",
+        "NSRemovableVolumesUsageDescription": "外付けSSD などにある保存先へ、ダウンロードしたファイルを移動するために使います。",
+        "NSNetworkVolumesUsageDescription": "ネットワーク上の保存先へ、ダウンロードしたファイルを移動するために使います。",
+        "NSFileProviderDomainUsageDescription": "Googleドライブ・Dropbox などの保存先へ、ダウンロードしたファイルを移動するために使います。",
     }
     with open(os.path.join(app, "Contents", "Info.plist"), "wb") as f:
         plistlib.dump(info, f)

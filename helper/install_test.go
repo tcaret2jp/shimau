@@ -142,3 +142,59 @@ func TestUninstallKeepsRegistrationWhenExeLocked(t *testing.T) {
 		}
 	}
 }
+
+func TestInstallRemovesLegacyExe(t *testing.T) {
+	in, _ := testInstaller(t)
+	legacy := filepath.Join(t.TempDir(), "old", "shimau-helper")
+	os.MkdirAll(filepath.Dir(legacy), 0o755)
+	os.WriteFile(legacy, []byte(fakeHelper), 0o755)
+	os.WriteFile(legacy+".old", []byte("x"), 0o755)
+	in.legacyExes = []string{legacy}
+	if v := in.installedVersion(); v != "9.9.9" {
+		t.Fatalf("以前の置き場所のヘルパーの版を読むはず: %q", v)
+	}
+	if err := in.install([]byte(fakeHelper)); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{legacy, legacy + ".old"} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Fatalf("以前のヘルパーが残っている: %s", p)
+		}
+	}
+}
+
+func TestRemoveBundleOnlyRemovesHelperApp(t *testing.T) {
+	root := t.TempDir()
+	notApp := filepath.Join(root, "Documents")
+	os.MkdirAll(notApp, 0o755)
+	if err := removeBundle(notApp, "shimau-helper"); err == nil {
+		t.Fatal(".app でないフォルダを消そうとした")
+	}
+	other := filepath.Join(root, "Other.app")
+	os.MkdirAll(filepath.Join(other, "Contents", "MacOS"), 0o755)
+	os.WriteFile(filepath.Join(other, "Contents", "MacOS", "other"), []byte("x"), 0o755)
+	if err := removeBundle(other, "shimau-helper"); err == nil {
+		t.Fatal("ほかのアプリを消そうとした")
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Fatal("ほかのアプリが消えた")
+	}
+	mine := filepath.Join(root, "shimau ヘルパー.app")
+	os.MkdirAll(filepath.Join(mine, "Contents", "MacOS"), 0o755)
+	os.WriteFile(filepath.Join(mine, "Contents", "MacOS", "shimau-helper"), []byte("x"), 0o755)
+	os.WriteFile(filepath.Join(mine, "Contents", "Info.plist"), []byte(`<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.shimau.helper</string></dict></plist>`), 0o644)
+	if err := removeBundle(mine, "shimau-helper"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(mine); !os.IsNotExist(err) {
+		t.Fatal("ヘルパーのアプリが残っている")
+	}
+}
+
+func TestBundleExePath(t *testing.T) {
+	in := &installer{dir: "/x", exeName: "shimau-helper", bundle: "/Users/u/Applications/shimau ヘルパー.app"}
+	if got := in.exe(); got != "/Users/u/Applications/shimau ヘルパー.app/Contents/MacOS/shimau-helper" {
+		t.Fatal(got)
+	}
+}

@@ -67,16 +67,30 @@ export async function ping() {
 }
 
 /** ヘルパーのエラーコード → 画面に出す日本語 */
+const REASONS = {
+  NOT_CONNECTED: 'ヘルパーに接続できません',
+  DEST_NOT_FOUND: '保存先が見つかりません（未接続・同期停止の可能性）',
+  DEST_NOT_ALLOWED: '保存先がヘルパーに登録されていません',
+  SRC_NOT_ALLOWED: 'ダウンロードフォルダ以外のファイルは移動できません',
+  SRC_NOT_FOUND: 'ダウンロードしたファイルが見つかりません',
+  NO_PATH: 'この PC 用の保存先パスが未設定です',
+  NO_ACCESS: 'ヘルパーにフォルダを開く許可がありません',
+  COPY_FAILED: 'コピーに失敗しました',
+};
+
+// 詳しい理由（ヘルパーのメッセージ）も添える種類。原因が 1 つに決まらないもの
+const WITH_DETAIL = new Set(['COPY_FAILED', 'ERROR']);
+
 export function reasonText(code, fallback) {
-  return (
-    {
-      NOT_CONNECTED: 'ヘルパーに接続できません',
-      DEST_NOT_FOUND: '保存先が見つかりません（未接続・同期停止の可能性）',
-      DEST_NOT_ALLOWED: '保存先がヘルパーに登録されていません',
-      SRC_NOT_ALLOWED: 'ダウンロードフォルダ以外のファイルは移動できません',
-      SRC_NOT_FOUND: 'ダウンロードしたファイルが見つかりません',
-      NO_PATH: 'この PC 用の保存先パスが未設定です',
-      COPY_FAILED: 'コピーに失敗しました',
-    }[code] || fallback || '移動に失敗しました'
-  );
+  const base = REASONS[code];
+  if (!base) return fallback || '移動に失敗しました';
+  return WITH_DETAIL.has(code) && fallback ? `${base}（${fallback}）` : base;
+}
+
+/**
+ * OS に止められて開けない（Mac のプライバシーの許可がない）エラーか。
+ * v0.3.1 までのヘルパーは NO_ACCESS を返さず、COPY_FAILED に「operation not permitted」を入れる
+ */
+export function isNoAccess(code, detail) {
+  return code === 'NO_ACCESS' || (code === 'COPY_FAILED' && /operation not permitted|permission denied/i.test(detail || ''));
 }

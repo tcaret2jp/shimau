@@ -26,8 +26,10 @@ import (
 
 // 配布ファイル（latest.json の files のキー → dist 内の名前）
 var assets = map[string]string{
-	"extension":     "shimau-extension.zip",
-	"darwin":        "shimau-helper-darwin",
+	"extension": "shimau-extension.zip",
+	// Mac はアプリごと更新する（v0.3.2〜）。v0.3.1 までのヘルパーが見る "darwin"（実行ファイルだけ）は出さない：
+	// 古いヘルパーはアプリの外にあり、macOS の許可が効かないため、手で入れ直してもらう
+	"darwin-app":    "shimau-helper-mac.zip",
 	"windows-amd64": "shimau-helper-windows-amd64.exe",
 }
 

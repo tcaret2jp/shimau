@@ -6,7 +6,6 @@
 #   helper/dist/shimau-helper-setup.exe   ダブルクリックでインストール
 #   アップデート用（2026-11-19 追加。ヘルパーが GitHub の最新 Release から取ってくる）
 #   helper/dist/shimau-extension.zip            拡張機能のファイル一式（manifest.json が一番上）
-#   helper/dist/shimau-helper-darwin            Mac 用ヘルパー本体（ユニバーサル・署名済み）
 #   helper/dist/shimau-helper-windows-amd64.exe Windows 用ヘルパー本体
 #   helper/dist/latest.json, latest.json.sig    版・変更点・各ファイルの SHA-256 と、その署名（Ed25519）
 #   変更点は release-notes.txt（1 行 1 項目）。署名の鍵は ~/.config/shimau-release/ed25519.key（SHIMAU_RELEASE_KEY で変更可）
@@ -49,8 +48,7 @@ if [ -n "$RCS" ]; then
     [ "$(grep -c "'$slot: $h'" <<<"$SIG")" = 2 ] || { echo "署名の確認に失敗しました（$file）" >&2; exit 1; }
   done
   echo "signed (ad-hoc) $APP"
-  MACZIP=shimau-helper-mac.zip
-  cp "$APP/Contents/MacOS/shimau-helper" "$OUT/shimau-helper-darwin" # アップデート用
+  MACZIP=shimau-helper-mac.zip # はじめて入れる用とアップデート用（アプリごと置き換える）を兼ねる
 else
   MACZIP=shimau-helper-mac-unsigned.zip
   echo "注意: rcodesign がないため Mac 用アプリは未署名です（$MACZIP）。Mac で helper/sign-mac.sh を実行して shimau-helper-mac.zip を作ってください。" >&2
@@ -80,4 +78,4 @@ else
 fi
 
 rm -rf "$OUT/tmp"
-ls -la "$OUT"/*.zip "$OUT"/*.exe "$OUT"/shimau-helper-darwin "$OUT"/latest.json* 2>/dev/null || true
+ls -la "$OUT"/*.zip "$OUT"/*.exe "$OUT"/latest.json* 2>/dev/null || true

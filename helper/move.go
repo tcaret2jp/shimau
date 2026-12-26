@@ -106,6 +106,9 @@ func (a *app) move(src, destDir string) (string, error) {
 	}
 	fi, err := os.Lstat(src)
 	if err != nil {
+		if e := accessErr(err, src); e != nil {
+			return "", e
+		}
 		return "", errc("SRC_NOT_FOUND", "%v", err)
 	}
 	if !fi.Mode().IsRegular() {
@@ -127,6 +130,9 @@ func (a *app) move(src, destDir string) (string, error) {
 		return "", errc("DEST_NOT_ALLOWED", "登録されていない保存先です: %s", dest)
 	}
 	if di, err := os.Stat(dest); err != nil || !di.IsDir() {
+		if e := accessErr(err, dest); e != nil {
+			return "", e // 見つからないのではなく、開けない（接続待ちにしない）
+		}
 		return "", errc("DEST_NOT_FOUND", "保存先が見つかりません: %s", dest)
 	}
 	if sameDir(filepath.Dir(src), dest) {
@@ -146,6 +152,9 @@ func (a *app) move(src, destDir string) (string, error) {
 		case errors.Is(err, errCrossDevice):
 			return copyAcross(src, dest, base, fi)
 		default:
+			if e := accessErr(err, src); e != nil {
+				return "", e
+			}
 			return "", errc("COPY_FAILED", "%v", err)
 		}
 	}
@@ -171,6 +180,9 @@ func copyAcross(src, dest, base string, fi fs.FileInfo) (string, error) {
 		}
 		if err != nil {
 			os.Remove(tmp)
+			if e := accessErr(err, dest); e != nil {
+				return "", e
+			}
 			return "", errc("COPY_FAILED", "%v", err)
 		}
 		removeSource(src, in)
@@ -187,11 +199,17 @@ const partSuffix = ".part"
 func copyToTemp(src, dest string, srcInfo fs.FileInfo) (string, *os.File, error) {
 	in, err := os.Open(src)
 	if err != nil {
+		if e := accessErr(err, src); e != nil {
+			return "", nil, e
+		}
 		return "", nil, errc("SRC_NOT_FOUND", "%v", err)
 	}
 	out, err := os.CreateTemp(dest, partPrefix+"*"+partSuffix)
 	if err != nil {
 		in.Close()
+		if e := accessErr(err, dest); e != nil {
+			return "", nil, e
+		}
 		return "", nil, errc("COPY_FAILED", "%v", err)
 	}
 	tmp := out.Name()
@@ -202,21 +220,21 @@ func copyToTemp(src, dest string, srcInfo fs.FileInfo) (string, *os.File, error)
 		return "", nil, e
 	}
 	if err := copyData(out, in); err != nil {
-		return fail(errc("COPY_FAILED", "%v", err))
+		return fail(copyErr(err, dest))
 	}
 	// 権限を変える前に写す（読み取り専用のファイルでも書けるように）
 	if err := copyXattrs(in, out); err != nil {
-		return fail(errc("COPY_FAILED", "%v", err))
+		return fail(copyErr(err, dest))
 	}
 	if err := out.Sync(); err != nil {
-		return fail(errc("COPY_FAILED", "%v", err))
+		return fail(copyErr(err, dest))
 	}
 	if err := out.Close(); err != nil {
-		return fail(errc("COPY_FAILED", "%v", err))
+		return fail(copyErr(err, dest))
 	}
 	di, err := os.Stat(tmp)
 	if err != nil {
-		return fail(errc("COPY_FAILED", "%v", err))
+		return fail(copyErr(err, dest))
 	}
 	if di.Size() != srcInfo.Size() {
 		return fail(errc("COPY_FAILED", "コピー後のサイズが一致しません (%d != %d)", di.Size(), srcInfo.Size()))
@@ -311,6 +329,22 @@ func isPartName(n string) bool {
 	return true
 }
 
+// copyErr はコピー途中のエラー：OS に止められたなら NO_ACCESS、それ以外は COPY_FAILED
+func copyErr(err error, path string) error {
+	if e := accessErr(err, path); e != nil {
+		return e
+	}
+	return errc("COPY_FAILED", "%v", err)
+}
+
+// accessErr は、OS に止められて開けない（Mac のプライバシーの許可がないなど）ときの NO_ACCESS エラー。それ以外は nil
+func accessErr(err error, path string) error {
+	if err != nil && errors.Is(err, fs.ErrPermission) {
+		return errc("NO_ACCESS", "%s を開く許可がありません（%v）", path, err)
+	}
+	return nil
+}
+
 var (
 	errExists      = errors.New("同名のファイルがあります")
 	errCrossDevice = errors.New("別のドライブです")
@@ -399,11 +433,13 @@ func expandHome(p string) string {
 	return filepath.Clean(p)
 }
 
+// checkPaths は保存先がつながっているか。OS に止められて中を見られないフォルダも「ある」とする
+// （つながっていないのではない。移動すると NO_ACCESS になり、許可の案内が出る）
 func checkPaths(paths []string) map[string]bool {
 	res := make(map[string]bool, len(paths))
 	for _, p := range paths {
 		fi, err := os.Stat(expandHome(p))
-		res[p] = err == nil && fi.IsDir()
+		res[p] = (err == nil && fi.IsDir()) || accessErr(err, p) != nil
 	}
 	return res
 }
@@ -411,6 +447,8 @@ func checkPaths(paths []string) map[string]bool {
 type fileInfo struct {
 	Size  int64 `json:"size"`
 	MTime int64 `json:"mtime"` // ミリ秒
+	// OS に止められて調べられない（消えたのではない）。拡張機能は待ち続ける
+	Denied bool `json:"denied,omitempty"`
 }
 
 // checkFiles は通常のファイルの大きさと更新時刻（接続待ちのファイルが、ダウンロードしたときのまま残っているか）。
@@ -421,6 +459,8 @@ func checkFiles(paths []string) map[string]*fileInfo {
 		fi, err := os.Lstat(expandHome(p))
 		if err == nil && fi.Mode().IsRegular() {
 			res[p] = &fileInfo{Size: fi.Size(), MTime: fi.ModTime().UnixMilli()}
+		} else if accessErr(err, p) != nil {
+			res[p] = &fileInfo{Denied: true}
 		} else {
 			res[p] = nil
 		}

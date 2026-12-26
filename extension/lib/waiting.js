@@ -50,10 +50,11 @@ export function planRetry(waiting, dests, os, now = Date.now()) {
  * 待っているファイルが、ダウンロードしたときのままか（純粋関数）。
  * info はヘルパーの checkFiles の結果（{ size, mtime } か null）。
  * 同じ名前で別のファイルがダウンロードされた場合に、取り違えて動かさないため。
- * @returns 'same' | 'gone' | 'replaced'
+ * @returns 'same' | 'gone' | 'replaced' | 'unknown'
  */
 export function sameFile(w, info) {
   if (!info) return 'gone';
+  if (info.denied) return 'unknown'; // OS に止められて調べられない（消えたのではない）：今回は動かさず、待ち続ける
   if (w.size != null && info.size !== w.size) return 'replaced';
   // ダウンロードが終わったあとに書き換えられている（2 分の余裕を見る）
   if (w.endTime && info.mtime > w.endTime + 2 * 60 * 1000) return 'replaced';

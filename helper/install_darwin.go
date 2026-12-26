@@ -17,8 +17,12 @@ func newInstaller() (*installer, error) {
 	}
 	as := filepath.Join(home, "Library", "Application Support")
 	return &installer{
-		dir:     filepath.Join(as, "shimau"),
+		dir:     filepath.Join(as, "shimau"), // 設定ファイル（config.json）の場所
 		exeName: "shimau-helper",
+		// ヘルパーはアプリごと ~/Applications に置く（管理者の権限は要らない）。
+		// macOS の許可（ファイルとフォルダ・フルディスクアクセス）はアプリ単位のため（2026-12-26）
+		bundle:     filepath.Join(home, "Applications", bundleName),
+		legacyExes: []string{filepath.Join(as, "shimau", "shimau-helper")}, // v0.3.1 までの置き場所
 		manifestDirs: []string{
 			filepath.Join(as, "BraveSoftware", "Brave-Browser", "NativeMessagingHosts"),
 			filepath.Join(as, "Google", "Chrome", "NativeMessagingHosts"),

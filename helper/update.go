@@ -185,7 +185,8 @@ func download(r *releaseInfo, key string) ([]byte, error) {
 func helperKey() string {
 	switch {
 	case runtime.GOOS == "darwin":
-		return "darwin" // ユニバーサル（Apple Silicon / Intel）
+		// ヘルパーのアプリの zip（ユニバーサル：Apple Silicon / Intel）。v0.3.1 までは実行ファイルだけの "darwin"
+		return "darwin-app"
 	case runtime.GOOS == "windows" && runtime.GOARCH == "amd64":
 		return "windows-amd64"
 	}
@@ -241,7 +242,7 @@ func (a *app) applyUpdate(extVersion string) (map[string]any, error) {
 	}
 	newHelper := version
 	if helperBin != nil {
-		if err := replaceHelper(helperBin, r.Version); err != nil {
+		if err := replaceInstalledHelper(helperBin, r.Version); err != nil {
 			return nil, err
 		}
 		helperStatus, newHelper = "updated", r.Version

@@ -182,3 +182,26 @@ test('sameFile：同じ名前の別のファイルを取り違えない', () => 
   assert.equal(sameFile(w, { size: 100, mtime: 1_000_000 + 10 * 60 * 1000 }), 'replaced'); // あとからダウンロードし直したもの
   assert.equal(sameFile({}, { size: 5, mtime: 9 }), 'same'); // 情報がない古い記録
 });
+
+test('reasonText：原因が決まらないエラーは詳しい理由を添える・決まるものは添えない', async () => {
+  const { reasonText } = await import('../extension/lib/native.js');
+  assert.equal(reasonText('COPY_FAILED', 'disk full'), 'コピーに失敗しました（disk full）');
+  assert.equal(reasonText('COPY_FAILED'), 'コピーに失敗しました');
+  assert.equal(reasonText('SRC_NOT_FOUND', 'stat x: no such file'), 'ダウンロードしたファイルが見つかりません');
+  assert.equal(reasonText('UNKNOWN_CODE', 'なにか'), 'なにか');
+  assert.match(reasonText('NO_ACCESS', '...'), /許可がありません/);
+});
+
+test('isNoAccess：新しいヘルパーの NO_ACCESS と、古いヘルパーの operation not permitted', async () => {
+  const { isNoAccess } = await import('../extension/lib/native.js');
+  assert.equal(isNoAccess('NO_ACCESS'), true);
+  assert.equal(isNoAccess('COPY_FAILED', 'operation not permitted'), true);
+  assert.equal(isNoAccess('COPY_FAILED', 'no space left on device'), false);
+  assert.equal(isNoAccess('DEST_NOT_FOUND', 'operation not permitted'), false);
+});
+
+test('sameFile：OS に止められて調べられないファイルは、消えたことにも同じことにもしない', async () => {
+  const { sameFile } = await import('../extension/lib/waiting.js');
+  assert.equal(sameFile({ size: 10, endTime: 1 }, { denied: true }), 'unknown');
+  assert.equal(sameFile({ size: 10, endTime: 1 }, null), 'gone');
+});

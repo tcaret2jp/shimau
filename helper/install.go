@@ -29,14 +29,24 @@ func isNativeMessaging(args []string) bool {
 }
 
 type installer struct {
-	dir          string                      // ヘルパーを置くフォルダ
-	exeName      string                      // ヘルパーのファイル名
+	dir     string // ヘルパーを置くフォルダ（Mac では設定ファイルのフォルダ）
+	exeName string // ヘルパーのファイル名
+	// Mac：ヘルパーをアプリ（.app）ごと置く場所。空なら dir/exeName に実行ファイルだけを置く。
+	// Mac の「ファイルとフォルダ」「フルディスクアクセス」の許可はアプリ単位なので、アプリの外の実行ファイルには効かない（2026-12-26）
+	bundle string
+	// 以前の版が置いた実行ファイル（入れ直し・削除のときに消す）
+	legacyExes   []string
 	manifestDirs []string                    // Brave 用の登録ファイル（マニフェスト）を書くフォルダ
 	register     func(manifest string) error // Windows：レジストリに登録
 	unregister   func() error                // Windows：レジストリから削除
 }
 
-func (in *installer) exe() string { return filepath.Join(in.dir, in.exeName) }
+func (in *installer) exe() string {
+	if in.bundle != "" {
+		return filepath.Join(in.bundle, "Contents", "MacOS", in.exeName)
+	}
+	return filepath.Join(in.dir, in.exeName)
+}
 
 func manifestJSON(exe string) ([]byte, error) {
 	return json.MarshalIndent(map[string]any{
@@ -53,17 +63,24 @@ func (in *installer) install(payload []byte) error {
 	if err := os.MkdirAll(in.dir, 0o755); err != nil {
 		return fmt.Errorf("フォルダを作れませんでした（%v）", err)
 	}
-	// 上書きすると Mac では古い署名情報と食い違って起動できなくなることがある。別名で書いてから置き換える
-	// 一時ファイルは毎回別の名前にする（2 つ同時に開かれても、互いのファイルに書き込まない）
-	tmp, err := writeTemp(in.dir, ".shimau-helper-*.new", payload, 0o755)
-	if err != nil {
-		return fmt.Errorf("ヘルパーを書き込めませんでした（%v）", err)
+	if in.bundle != "" {
+		// Mac：アプリごと置く（実行ファイルだけを取り出すと、アプリの署名から外れ、macOS の許可も効かない）
+		if err := placeBundle(in); err != nil {
+			return err
+		}
+	} else {
+		// 上書きすると Mac では古い署名情報と食い違って起動できなくなることがある。別名で書いてから置き換える
+		// 一時ファイルは毎回別の名前にする（2 つ同時に開かれても、互いのファイルに書き込まない）
+		tmp, err := writeTemp(in.dir, ".shimau-helper-*.new", payload, 0o755)
+		if err != nil {
+			return fmt.Errorf("ヘルパーを書き込めませんでした（%v）", err)
+		}
+		if err := os.Rename(tmp, in.exe()); err != nil {
+			os.Remove(tmp)
+			return fmt.Errorf("ヘルパーを置き換えられませんでした。Brave を終了してから、もう一度開いてください（%v）", err)
+		}
+		afterCopy(in.exe())
 	}
-	if err := os.Rename(tmp, in.exe()); err != nil {
-		os.Remove(tmp)
-		return fmt.Errorf("ヘルパーを置き換えられませんでした。Brave を終了してから、もう一度開いてください（%v）", err)
-	}
-	afterCopy(in.exe())
 
 	m, err := manifestJSON(in.exe())
 	if err != nil {
@@ -83,15 +100,22 @@ func (in *installer) install(payload []byte) error {
 			}
 		}
 	}
+	// 新しい場所への登録が全部済んでから、以前の置き場所のヘルパーを消す（途中で失敗しても、古い登録のまま使えるように）
+	in.removeLegacy()
 	return nil
 }
 
 // uninstall はヘルパーと登録を消す。設定ファイル（config.json）は残す
 // ヘルパーを先に消す（Brave が使用中で消せないときは、登録を残してつながる状態のままにする）
 func (in *installer) uninstall() error {
-	if err := os.Remove(in.exe()); err != nil && !os.IsNotExist(err) {
+	if in.bundle != "" {
+		if err := removeBundle(in.bundle, in.exeName); err != nil {
+			return fmt.Errorf("ヘルパーを削除できませんでした（%v）", err)
+		}
+	} else if err := os.Remove(in.exe()); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("ヘルパーを削除できませんでした。Brave を終了してから、もう一度開いてください（%v）", err)
 	}
+	in.removeLegacy()
 	for _, d := range in.manifestDirs {
 		if err := os.Remove(filepath.Join(d, hostName+".json")); err != nil && !os.IsNotExist(err) {
 			return err
@@ -106,12 +130,62 @@ func (in *installer) uninstall() error {
 	return nil
 }
 
-// installedVersion は入っているヘルパーの版。入っていなければ空文字
+// installedVersion は入っているヘルパーの版。入っていなければ空文字（以前の置き場所にあればそれを見る）。
+// Mac で置き場所に shimau ヘルパーではないアプリがあれば、その中身は起動しない（"?"：入れるときに止まる）
 func (in *installer) installedVersion() string {
-	if _, err := os.Stat(in.exe()); err != nil {
-		return ""
+	if in.bundle != "" {
+		if _, err := os.Lstat(in.bundle); err == nil {
+			if checkOurBundle(in.bundle, in.exeName) != nil {
+				return "?"
+			}
+		}
 	}
-	return exeVersion(in.exe())
+	for _, p := range append([]string{in.exe()}, in.legacyExes...) {
+		if _, err := os.Stat(p); err == nil {
+			return exeVersion(p)
+		}
+	}
+	return ""
+}
+
+// removeLegacy は以前の版が置いた実行ファイルを消す（今の置き場所と同じなら消さない）
+func (in *installer) removeLegacy() {
+	for _, p := range in.legacyExes {
+		if p == in.exe() {
+			continue
+		}
+		os.Remove(p)
+		os.Remove(p + ".old")
+	}
+}
+
+// removeBundle は Mac のヘルパーのアプリを消す。shimau ヘルパーのアプリ（checkOurBundle）だけを消す（ほかのアプリ・フォルダを消さないため）
+func removeBundle(bundle, exeName string) error {
+	if filepath.Ext(bundle) != ".app" {
+		return fmt.Errorf("アプリではありません: %s", bundle)
+	}
+	if _, err := os.Lstat(bundle); os.IsNotExist(err) {
+		return nil
+	}
+	if err := checkOurBundle(bundle, exeName); err != nil {
+		return err
+	}
+	return os.RemoveAll(bundle)
+}
+
+// checkBundleShape はアプリの形か（フォルダで、リンクではなく、中にヘルパーの実行ファイルがある）
+func checkBundleShape(p, exeName string) error {
+	fi, err := os.Lstat(p)
+	if err != nil {
+		return err
+	}
+	if !fi.IsDir() || fi.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("%s は shimau ヘルパーのアプリではありません", p)
+	}
+	if efi, err := os.Lstat(filepath.Join(p, "Contents", "MacOS", exeName)); err != nil || !efi.Mode().IsRegular() {
+		return fmt.Errorf("%s は shimau ヘルパーのアプリではありません", p)
+	}
+	return nil
 }
 
 // exeVersion はヘルパーを --version で起動して版を返す。起動できなければ "?"
@@ -192,10 +266,12 @@ func runInstaller() {
 		showError(err.Error())
 		return
 	}
-	data, err := payload()
-	if err != nil {
-		showError(fmt.Sprintf("ヘルパーを読み込めませんでした（%v）", err))
-		return
+	var data []byte
+	if in.bundle == "" { // Mac はアプリごとコピーするので読み込まない
+		if data, err = payload(); err != nil {
+			showError(fmt.Sprintf("ヘルパーを読み込めませんでした（%v）", err))
+			return
+		}
 	}
 	cur := in.installedVersion()
 	// 古いインストーラー（ダウンロードフォルダに残っていたものなど）で、新しい版を戻さない
@@ -219,6 +295,10 @@ func runInstaller() {
 	if err := in.install(data); err != nil {
 		showError(err.Error())
 		return
+	}
+	// Mac：入れたアプリで、ダウンロードフォルダなどを開けるか確かめる（許可がなければ、ここで macOS の確認が出る）
+	if !confirmAccess(in) {
+		return // 許可されなかった：案内は確かめたアプリが出した
 	}
 	if cur != "" && cur != "?" && cur != version {
 		notify(fmt.Sprintf("shimau ヘルパーを v%s に更新しました。", version))

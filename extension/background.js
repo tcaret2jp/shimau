@@ -2,7 +2,7 @@
 // あわせて、保存先の接続待ち（lib/waiting.js）とアップデート（lib/update.js）を受け持つ
 import { findRule, pickSourceHost } from './lib/domain.js';
 import { loadConfig, addHistory, currentOs } from './lib/store.js';
-import { call, session, reasonText } from './lib/native.js';
+import { call, session, reasonText, isNoAccess } from './lib/native.js';
 import { planRetry, addWaiting, resolveWaiting, cancelWaiting, movedMessage, sameFile, WAIT_TEXT, RETRY_ALARM } from './lib/waiting.js';
 import {
   UPDATE_ALARM,
@@ -115,6 +115,7 @@ async function processDownload(id, decision) {
   } catch (e) {
     return fail(base, src, e.code, e.message, meta);
   }
+  await chrome.storage.session.remove([accessKey(destDir), accessKey('downloads')]); // 動かせた：許可の通知を忘れる
   const finalName = basename(res.path);
   await addHistory({ ...base, status: 'ok', path: res.path, renamed: finalName !== name ? finalName : undefined });
   await notify({
@@ -150,6 +151,12 @@ async function fail(base, src, code, detail, meta = {}) {
     });
     return;
   }
+  if (isNoAccess(code, detail)) {
+    const why = reasonText('NO_ACCESS');
+    await addHistory({ ...base, status: 'fail', reason: detail ? `${why}（${detail}）` : why, path: src });
+    await notifyNoAccess(base.destName, `${base.filename} はダウンロードフォルダに残しました`, src);
+    return;
+  }
   await addHistory({ ...base, status: 'fail', reason, path: src });
   await notify({
     title: `${base.destName} に保存できませんでした`,
@@ -157,6 +164,43 @@ async function fail(base, src, code, detail, meta = {}) {
     action: { open: src },
     buttons: ['ダウンロードフォルダを開く'],
   });
+}
+
+// フォルダを開く許可がないときの通知。Mac では「許可する」でヘルパーをアプリとして開き、macOS の確認を出す
+async function notifyNoAccess(destName, tail, src) {
+  const why = reasonText('NO_ACCESS');
+  if ((await currentOs()) === 'mac') {
+    await notify({
+      title: `${destName} に保存できませんでした`,
+      message: `${why}\n「許可する」を押して、Mac の確認で許可してください。${tail}`,
+      action: { grant: true, open: src },
+      buttons: ['許可する', 'ダウンロードフォルダを開く'],
+    });
+  } else {
+    await notify({
+      title: `${destName} に保存できませんでした`,
+      message: `${why}（フォルダのアクセス権を確認してください）\n${tail}`,
+      action: { open: src },
+      buttons: ['ダウンロードフォルダを開く'],
+    });
+  }
+}
+
+// ヘルパーをアプリとして開いて、macOS の許可の確認を出す（古いヘルパーには無いので、入れ直しを案内する）
+async function requestAccess() {
+  try {
+    await call('requestAccess');
+  } catch (e) {
+    const old = e.code === 'BAD_REQUEST' || e.code === 'NOT_INSTALLED';
+    await notify({
+      title: old ? 'ヘルパーを入れ直してください' : '許可の確認を出せませんでした',
+      message: old
+        ? 'このヘルパーは Mac の許可に対応していない古い版です。設定画面の「ヘルパー」から新しいヘルパーをダウンロードして、開いてください'
+        : reasonText(e.code, e.message),
+      action: { url: chrome.runtime.getURL('options/options.html#helper') },
+      buttons: [],
+    });
+  }
 }
 
 /* ---------- 接続待ち ---------- */
@@ -170,6 +214,15 @@ async function syncRetryAlarm(list) {
 }
 
 let retrying = null;
+
+// 許可がない保存先の通知は 1 回だけ（storage.session に覚える：サービスワーカーが止まっても忘れない。移動できたら忘れる）
+const accessKey = (dir) => `noaccess:${dir}`;
+async function notifyNoAccessOnce(dir, destName, tail, src) {
+  const k = accessKey(dir);
+  if ((await chrome.storage.session.get(k))[k]) return;
+  await chrome.storage.session.set({ [k]: true });
+  await notifyNoAccess(destName, tail, src);
+}
 function retryWaiting() {
   retrying ||= doRetry()
     .catch((e) => console.warn('retryWaiting failed', e))
@@ -196,6 +249,12 @@ async function doRetry() {
         for (const w of all) {
           const st = sameFile(w, files[w.src]);
           if (st === 'same') continue;
+          if (st === 'unknown') {
+            // 調べられない（許可がない）：消えたことにはせず、今回は動かさない
+            dropped.add(w.historyId);
+            await notifyNoAccessOnce('downloads', w.destName, `${w.filename} は、許可されたら移動します`, w.src);
+            continue;
+          }
           dropped.add(w.historyId);
           await resolveWaiting(w, { status: 'fail', reason: st === 'gone' ? WAIT_TEXT.gone : WAIT_TEXT.replaced });
         }
@@ -210,6 +269,7 @@ async function doRetry() {
           if (!now.some((x) => x.historyId === w.historyId)) continue;
           try {
             const res = await moveIn(send, w.src, dir);
+            await chrome.storage.session.remove([accessKey(dir), accessKey('downloads')]); // 動かせた：許可の通知を忘れる
             const finalName = basename(res.path);
             await resolveWaiting(w, {
               status: 'ok',
@@ -224,6 +284,11 @@ async function doRetry() {
           } catch (e) {
             if (e.code === 'NOT_CONNECTED') throw e;
             if (e.code === 'DEST_NOT_FOUND') break; // また外れた：次の確認で
+            if (isNoAccess(e.code, e.message)) {
+              // 許可がない：待ち続けて、許可されたら次の確認で動かす。案内はこの保存先につき 1 回
+              await notifyNoAccessOnce(dir, w.destName, `${w.filename} は、許可されたら移動します`, w.src);
+              break;
+            }
             if (e.code === 'SRC_NOT_FOUND') await resolveWaiting(w, { status: 'fail', reason: WAIT_TEXT.gone });
             else await resolveWaiting(w, { status: 'fail', reason: reasonText(e.code, e.message) + '（ダウンロードフォルダにあります）' });
           }
@@ -444,7 +509,9 @@ async function onNotification(nid, button) {
   let a = (await chrome.storage.session.get(notifKey(nid)))[notifKey(nid)] || {};
   if (typeof a === 'string') a = { open: a }; // v0.2 までの形
   chrome.notifications.clear(nid);
-  if (a.open) {
+  if (a.grant && button !== 1) {
+    await requestAccess(); // 「許可する」・通知の本体
+  } else if (a.open) {
     await call('openFolder', { path: a.open, reveal: true }).catch((e) => console.warn(e));
   } else if (a.update) {
     if (button === 1) await patchUpdate({ dismissed: a.update });

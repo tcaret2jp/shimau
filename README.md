@@ -7,7 +7,14 @@ Brave（Mac / Windows）で、登録したドメインのダウンロードだ�
 ## 現状（2026-12-26）
 - 要件定義：完了・承認済み → [docs/requirements.md](docs/requirements.md)
 - デザインモック：OK 済み → [docs/mockup.html](docs/mockup.html)
-- 実装：拡張機能・ヘルパーまで完了（v0.3.1）
+- 実装：拡張機能・ヘルパーまで完了（v0.3.2）
+  - v0.3.2（2026-12-26）：**Mac 実機で「コピーに失敗しました」になる問題の修正**（Codex × Claude Code の相互レビュー）
+    - 原因：Brave はネイティブメッセージングのヘルパーを「自分とは別のアプリ」として起動するため、macOS はダウンロードフォルダなどへのアクセスをヘルパー自身の許可で判断する。v0.3.1 まではアプリ（.app）から実行ファイルだけを取り出して置いていたので、macOS の許可（ファイルとフォルダ・フルディスクアクセス）がアプリ単位で効かず、裏で動くため確認も出せず、`operation not permitted` で止められていた（Mac 実機の sandboxd のログで確認）
+    - ヘルパーをアプリごと `~/Applications/shimau ヘルパー.app` に入れ、Brave にはアプリの中の実行ファイルを登録する
+    - インストール時に、ダウンロードフォルダと保存先を開いて macOS の確認を出す（Info.plist に用途の説明を追加）。許可がないまま止められたら、通知の「許可する」でヘルパーをアプリとして開き直し、確認を出す
+    - 更新はアプリごと置き換える（`shimau-helper-mac.zip`）。ad-hoc 署名は版ごとに変わり許可が外れることがあるので、更新後にアプリとして開いて確かめる
+    - 失敗の理由（コピーの失敗など）をくわしく表示する。保存先が許可で開けないときに「接続待ち」にしてしまう問題も修正
+    - v0.3.1 以前のヘルパーは置き場所が違うので自動更新されない。Mac では一度だけ手で入れ直す
   - v0.3.1（2026-12-26）：インストール前の相互レビュー（Codex × Claude Code）で見つかった不具合の修正
     - サブドメインのルールを OFF にしても、親ドメインのルール（サブドメインも含む）で振り分けられていた → いちばん具体的なルールが OFF なら振り分けない（ポップアップの表示と同じ）
     - 別ドライブへのコピーで、Mac の隔離属性（com.apple.quarantine）などの拡張属性と元の権限が消えていた → 写すように（保存先が対応していれば Gatekeeper の初回確認が残る。対応していないクラウドなどでは従来どおり消える）
@@ -29,7 +36,7 @@ Brave（Mac / Windows）で、登録したドメインのダウンロードだ�
 - はじめての設定画面：拡張機能を初めて入れたときに自動で開き、ヘルパーのダウンロード・インストール用コマンド・接続確認を案内する（モック OK 済み → [docs/mockup-welcome.html](docs/mockup-welcome.html)）
   - ヘルパーがつながると、カルーセルのチュートリアルに切り替わる：「初めて使う」→ しくみの説明 → 保存先を作る → ルールを作る → Brave の「保存場所を確認する」を OFF にする案内 → 完了。「バックアップを読み込む」を選んだ場合はその場で取り込んで完了（チュートリアルの部分のみモック v2 で OK → [docs/mockup-welcome-v2.html](docs/mockup-welcome-v2.html)。ヘルパーのインストール手順は従来のまま）
   - Brave の「ダウンロード前に各ファイルの保存場所を確認する」は拡張機能から無効にできない（API がない）。チュートリアルで OFF にするよう案内する
-- GitHub：https://github.com/tcaret2jp/shimau （Public）。Releases に v0.2.1（`shimau-helper-mac.zip`・`shimau-helper-setup.exe`）を公開済み。v0.2.1 は拡張機能だけの更新で、ヘルパーは v0.2.0 と同じもの。v0.3.0 を 2026-11-19 に公開。**v0.3.1 を 2026-12-26 に公開**（Latest。アップデート用の 5 ファイルも含めて 7 ファイル）
+- GitHub：https://github.com/tcaret2jp/shimau （Public）。Releases に v0.2.1（`shimau-helper-mac.zip`・`shimau-helper-setup.exe`）を公開済み。v0.2.1 は拡張機能だけの更新で、ヘルパーは v0.2.0 と同じもの。v0.3.0 を 2026-11-19 に公開。v0.3.1 を 2026-12-26 に公開。**v0.3.2 を 2026-12-26 に公開**（Latest。Mac で Brave 経由の移動を実機確認済み。アップデート用も含めて 6 ファイル）
 
 ## 次にやること
 1. Mac / Windows 実機で確認（とーや）：v0.3.1 を入れる（v0.3.0 以前のヘルパーは署名の鍵が違うため自動で更新できない。今回だけ手で入れ直す。以降は自動）→ 下の「実機での確認項目」（7・8 が v0.3 の分。8 は次の版を出したときに確認）。Mac で起動と署名（ad-hoc）は 2026-12-26 に確認済み
@@ -66,7 +73,9 @@ docs/             要件定義・デザインモック
 - Windows：`shimau-helper-setup.exe` をダブルクリック。初回は「PC が保護されました」と出るので、「詳細情報」→「実行」
 
 「インストールしました」と出れば完了。管理者権限は不要。同じ版をもう一度開くと「入れ直す／削除する」を選べる（アンインストールもここから）。
-ヘルパーの置き場所：Mac `~/Library/Application Support/shimau/shimau-helper`、Windows `%LOCALAPPDATA%\shimau\shimau-helper.exe`。
+ヘルパーの置き場所：Mac `~/Applications/shimau ヘルパー.app`（v0.3.1 までは `~/Library/Application Support/shimau/shimau-helper`）、Windows `%LOCALAPPDATA%\shimau\shimau-helper.exe`。設定ファイルは Mac `~/Library/Application Support/shimau/config.json`。
+
+Mac では、インストールの途中で「“shimau ヘルパー”がダウンロードフォルダ内のファイルにアクセスしようとしています」と出るので「許可」を押す。外付けSSD・書類フォルダなどの保存先を足したときに止められた場合は、通知の「許可する」を押す（システム設定 › プライバシーとセキュリティ › ファイルとフォルダ の「shimau ヘルパー」で確認・変更できる）。
 
 ### 実機での確認項目
 0. ヘルパーのインストール
@@ -116,7 +125,7 @@ docs/             要件定義・デザインモック
 2. `helper/release-notes.txt` に変更点を書く（1 行 1 項目。設定画面と通知に出る）
 3. `helper/build.sh` → `helper/dist/` にできたものを、タグ `v<版>` の Release に全部アップロードする
    - `shimau-helper-mac.zip`・`shimau-helper-setup.exe`（はじめて入れる人用）
-   - `shimau-extension.zip`・`shimau-helper-darwin`・`shimau-helper-windows-amd64.exe`・`latest.json`・`latest.json.sig`（アップデート用）
+   - `shimau-extension.zip`・`shimau-helper-windows-amd64.exe`・`latest.json`・`latest.json.sig`（アップデート用。Mac は `shimau-helper-mac.zip` をアプリごとの更新にも使う）
 4. その Release を「Latest」にする（ヘルパーは `releases/latest/download/latest.json` を見る）
 
 署名の鍵：`latest.json` は Pi の `~/.config/shimau-release/ed25519.key`（Ed25519。リポジトリには入れない）で署名し、ヘルパーは `helper/update.go` に埋め込んだ公開鍵で確かめる。**この鍵をなくすと、配布済みのヘルパーに更新を届けられなくなる**（全員に手で入れ直してもらうしかない）ので、別の安全な場所にも控えておく。
