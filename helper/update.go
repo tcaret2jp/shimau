@@ -4,7 +4,7 @@ package main
 //
 // GitHub の最新 Release にある latest.json（版・変更点・配布ファイルの SHA-256）とその署名（latest.json.sig）を読み、
 // 署名を確かめてから、ヘルパー本体と拡張機能のファイルを置き換える。
-// - 署名は Ed25519。秘密鍵は Pi の ~/.config/shimau/release-ed25519.key（リポジトリには入れない）、公開鍵はこのファイルに埋め込む。
+// - 署名は Ed25519。秘密鍵は Pi の ~/.config/shimau-release/ed25519.key（リポジトリには入れない）、公開鍵はこのファイルに埋め込む。
 // - 拡張機能は「パッケージ化されていない拡張機能」なので、Brave のプロフィール（Preferences）から読み込み元のフォルダを探して上書きする。
 //   git のフォルダ（開発用）は上書きしない。
 // - ネット通信はこのファイルの処理（GitHub）だけ。
@@ -35,7 +35,7 @@ import (
 const releaseRepo = "https://github.com/tcaret2jp/shimau/releases"
 
 // releasePubKey は配布ファイルの署名を確かめる公開鍵（base64）。tools/signrelease で作った鍵の公開側
-var releasePubKey = "8hrW2QoA+MTpyy3JGbAJOTXj4NqicSDWe6yaBVEcFTc="
+var releasePubKey = "1gGCDTONvPrgLz5vcx5P/86RzpUSSYz2zCLBrkk849k="
 
 var (
 	httpClient = &http.Client{Timeout: 10 * time.Minute}
