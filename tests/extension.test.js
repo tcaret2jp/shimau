@@ -46,6 +46,17 @@ test('findRule：完全一致のみ・www・OFF', () => {
   assert.equal(findRule(rules, 'archive.org', { onlyEnabled: false }).id, '4');
 });
 
+test('findRule：子ドメインのルールが OFF なら、親ドメインのルールでも振り分けない', () => {
+  const rs = [
+    { id: 'p', domain: 'example.com', includeSubdomains: true, enabled: true, destId: 'a' },
+    { id: 'c', domain: 'private.example.com', includeSubdomains: false, enabled: false, destId: 'b' },
+  ];
+  assert.equal(findRule(rs, 'private.example.com'), null);
+  assert.equal(findRule(rs, 'private.example.com', { onlyEnabled: false }).id, 'c');
+  assert.equal(findRule(rs, 'www.example.com').id, 'p');
+  assert.equal(findRule(rs, 'other.example.com').id, 'p');
+});
+
 test('findRule：似た名前に一致しない', () => {
   assert.equal(findRule(rules, 'notgoogle.com'), null);
   assert.equal(findRule(rules, 'google.com.evil.net'), null);

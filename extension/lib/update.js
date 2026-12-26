@@ -79,6 +79,7 @@ export function updateErrorText(code, fallback) {
       NETWORK: 'ネットにつながっていないか、GitHub に接続できません',
       BAD_SIGNATURE: 'ダウンロードしたファイルの署名が正しくないため、更新をやめました',
       BAD_FILE: 'ダウンロードしたファイルが壊れているため、更新をやめました',
+      BUSY: 'ダウンロードの処理中か、ほかの更新が進行中のため、更新をあとにしました',
     }[code] ||
     fallback ||
     '更新できませんでした'

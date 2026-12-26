@@ -609,8 +609,15 @@ func replaceHelper(bin []byte, want string) error {
 	return nil
 }
 
-// cleanupOldHelper は前回の更新で残った .old を消す
+// cleanupOldHelper は前回の更新で残った .old を消す。
+// 更新の途中（ロックがある間）は消さない：.old は新しい版が起動しなかったときに元へ戻すためのもの
 func cleanupOldHelper() {
+	// 更新と同じロックを取ってから消す（確認と削除の間に更新が始まっても、その .old を消さない）
+	unlock, err := lockUpdate()
+	if err != nil {
+		return // 更新中
+	}
+	defer unlock()
 	if p, err := os.Executable(); err == nil {
 		if err := os.Remove(p + ".old"); err != nil && !errors.Is(err, os.ErrNotExist) {
 			log.Printf("cleanup: %v", err)

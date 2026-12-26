@@ -198,6 +198,11 @@ func runInstaller() {
 		return
 	}
 	cur := in.installedVersion()
+	// 古いインストーラー（ダウンロードフォルダに残っていたものなど）で、新しい版を戻さない
+	if cur != "" && cur != "?" && reVersion.MatchString(cur) && cmpVersion(cur, version) > 0 {
+		showError(fmt.Sprintf("新しい shimau ヘルパー v%s がインストール済みのため、この古い版（v%s）は入れません。\n\nこのファイルは削除してかまいません。", cur, version))
+		return
+	}
 	if cur == version {
 		switch askReinstall(fmt.Sprintf("shimau ヘルパー v%s はインストール済みです。", version)) {
 		case choiceCancel:

@@ -204,6 +204,10 @@ func copyToTemp(src, dest string, srcInfo fs.FileInfo) (string, *os.File, error)
 	if err := copyData(out, in); err != nil {
 		return fail(errc("COPY_FAILED", "%v", err))
 	}
+	// 権限を変える前に写す（読み取り専用のファイルでも書けるように）
+	if err := copyXattrs(in, out); err != nil {
+		return fail(errc("COPY_FAILED", "%v", err))
+	}
 	if err := out.Sync(); err != nil {
 		return fail(errc("COPY_FAILED", "%v", err))
 	}
@@ -217,7 +221,8 @@ func copyToTemp(src, dest string, srcInfo fs.FileInfo) (string, *os.File, error)
 	if di.Size() != srcInfo.Size() {
 		return fail(errc("COPY_FAILED", "コピー後のサイズが一致しません (%d != %d)", di.Size(), srcInfo.Size()))
 	}
-	_ = os.Chmod(tmp, 0o644) // CreateTemp は 0600 で作るので、普通のファイルと同じにする
+	// CreateTemp は 0600 で作るので、元のファイルと同じ権限にする（広げない）
+	_ = os.Chmod(tmp, srcInfo.Mode().Perm())
 	_ = os.Chtimes(tmp, srcInfo.ModTime(), srcInfo.ModTime())
 	return tmp, in, nil
 }
@@ -279,13 +284,31 @@ func cleanStaleParts(dir string) {
 	}
 	for _, e := range ents {
 		n := e.Name()
-		if !strings.HasPrefix(n, partPrefix) || !strings.HasSuffix(n, partSuffix) || !e.Type().IsRegular() {
+		if !isPartName(n) || !e.Type().IsRegular() {
 			continue
 		}
 		if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > 24*time.Hour {
 			os.Remove(filepath.Join(dir, n))
 		}
 	}
+}
+
+// isPartName は shimau が作った一時ファイルの名前か（".shimau-" ＋ 数字だけ ＋ ".part"。os.CreateTemp の付け方）。
+// ".shimau-report.part" のような、利用者のファイルは消さない
+func isPartName(n string) bool {
+	if !strings.HasPrefix(n, partPrefix) || !strings.HasSuffix(n, partSuffix) {
+		return false
+	}
+	mid := n[len(partPrefix) : len(n)-len(partSuffix)]
+	if mid == "" {
+		return false
+	}
+	for _, c := range mid {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 var (

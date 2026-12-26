@@ -50,15 +50,16 @@ export function ruleMatches(rule, host) {
 
 /**
  * ホストに一致するルールのうち、最も具体的な（ドメインが長い）ものを返す。
- * onlyEnabled=false にすると OFF のルールも対象にする（ポップアップ表示用）。
+ * いちばん具体的なルールが OFF なら null（親ドメインのルールにも任せない。ポップアップの「オフ」と同じ結果にする）。
+ * onlyEnabled=false にすると OFF のルールもそのまま返す（ポップアップ表示用）。
  */
 export function findRule(rules, host, { onlyEnabled = true } = {}) {
   let best = null;
   for (const r of rules || []) {
-    if (onlyEnabled && !r.enabled) continue;
     if (!ruleMatches(r, host)) continue;
     if (!best || r.domain.length > best.domain.length) best = r;
   }
+  if (onlyEnabled && best && !best.enabled) return null;
   return best;
 }
 

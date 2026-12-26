@@ -17,15 +17,19 @@ import {
 // ダウンロード開始時の判定結果。小さいファイルは判定より先に完了することがあるので Promise で持つ。
 // サービスワーカーが眠っても続きができるよう、storage.session にも保存する。
 const decisions = new Map();
+const deciding = new Set(); // 判定中（まだ storage.session に書いていない）のダウンロード。更新はこれも待つ
 const pendingKey = (id) => `pending:${id}`;
 const notifKey = (id) => `notif:${id}`;
 
 chrome.downloads.onCreated.addListener((item) => {
   if (item.byExtensionId === chrome.runtime.id) return; // 自分のバックアップ書き出しなどは対象外
-  const p = decide(item).catch((e) => {
-    console.error('decide failed', e);
-    return null;
-  });
+  deciding.add(item.id);
+  const p = decide(item)
+    .catch((e) => {
+      console.error('decide failed', e);
+      return null;
+    })
+    .finally(() => deciding.delete(item.id));
   decisions.set(item.id, p);
 });
 
@@ -45,14 +49,21 @@ async function decide(item) {
   if (!dest) return null;
   const decision = { ruleId: rule.id, destId: dest.id, site: host };
   await chrome.storage.session.set({ [pendingKey(item.id)]: decision });
+  // 判定している間にキャンセルされていたら、残さない（キャンセル時の forget より後に書いてしまうため）
+  const [now] = await chrome.downloads.search({ id: item.id }).catch(() => []);
+  if (now?.state === 'interrupted' && now.error === 'USER_CANCELED') {
+    await forget(item.id);
+    return null;
+  }
   return decision;
 }
 
 chrome.downloads.onChanged.addListener((delta) => {
   const state = delta.state?.current;
   // 中断（interrupted）では判定を消さない：再開して完了したときにも振り分けるため。
-  // storage.session はブラウザを閉じると消えるので、残り続けることはない。
+  // ただしキャンセルされたものは再開されないので消す（更新の「処理中」に数え続けないように）。
   if (state === 'complete') handleComplete(delta.id).catch((e) => console.error('handleComplete failed', e));
+  else if (state === 'interrupted' && delta.error?.current === 'USER_CANCELED') forget(delta.id);
 });
 chrome.downloads.onErased.addListener((id) => forget(id));
 
@@ -277,29 +288,51 @@ function applyUpdate(opts = {}) {
 
 // ファイルの移動・接続待ちの確認・ダウンロード中の振り分けが終わるまで待つ（最大 10 分）。
 // 読み込み直すと storage.session の判定が消えるので、振り分け待ちのダウンロードがある間も待つ。
+// 中断したまま（再開されていない）のダウンロードは待たない。
 async function busy() {
-  if (running.size || retrying) return true;
+  if (running.size || deciding.size || retrying) return true;
   const s = await chrome.storage.session.get(null);
-  return Object.keys(s).some((k) => k.startsWith('pending:'));
+  const ids = Object.keys(s)
+    .filter((k) => k.startsWith('pending:'))
+    .map((k) => Number(k.slice('pending:'.length)));
+  for (const id of ids) {
+    let item;
+    try {
+      [item] = await chrome.downloads.search({ id });
+    } catch {
+      return true; // 調べられないときは、処理中とみなす（判定は消さない）
+    }
+    if (!item) {
+      await forget(id); // 履歴から消えたもの
+      continue;
+    }
+    if (item.state !== 'interrupted') return true; // ダウンロード中・完了して振り分け中
+  }
+  return false;
 }
-async function waitIdle() {
-  const until = Date.now() + 10 * 60 * 1000;
-  while ((await busy()) && Date.now() < until) {
+// 落ち着いたら true。limitMs たっても処理中なら false（limitMs なしは落ち着くまで待つ）
+async function waitIdle(limitMs = 10 * 60 * 1000) {
+  const until = Date.now() + (limitMs ?? Infinity);
+  while (await busy()) {
+    if (Date.now() >= until) return false;
     await new Promise((r) => setTimeout(r, 2000));
   }
+  return true;
 }
 
 async function doApply({ auto = false } = {}) {
   await chrome.storage.session.set({ updating: true });
   try {
-    await waitIdle();
+    // 処理中のまま読み込み直すと、移動や振り分けが途中で切れる。そのときは今回の更新をやめる
+    if (!(await waitIdle())) throw Object.assign(new Error('ダウンロードの処理中のため、更新をあとにしました'), { code: 'BUSY' });
     const r = await session((send) => send('applyUpdate', { extVersion: extVersion() }));
     const u = await getUpdate();
     const done = { version: r.version, time: Date.now(), url: u.latest?.url, ext: r.extension?.status, helper: r.helper?.status };
     if (r.extension?.status === 'updated') {
       // 読み込み直したあと（onInstalled）に「更新しました」を出す
       await patchUpdate({ done: { ...done, notice: true }, error: undefined, dismissed: undefined, helperVersion: helperAfter(r, u) });
-      await waitIdle(); // 置き換えている間に始まったダウンロードの振り分けが終わってから
+      // 置き換えている間に始まったダウンロードの振り分けが終わってから（ファイルはもう新しい版なので、やめずに待つ）
+      await waitIdle(null);
       chrome.runtime.reload();
       return { ok: true, reloading: true };
     }

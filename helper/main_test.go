@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -203,6 +204,45 @@ func TestCleanStaleParts(t *testing.T) {
 	}
 	if _, err := os.Stat(fresh); err != nil {
 		t.Fatal("コピー中かもしれない新しい一時ファイルを消した")
+	}
+}
+
+func TestCleanStalePartsKeepsUserFiles(t *testing.T) {
+	_, _, dest := setup(t)
+	past := time.Now().Add(-48 * time.Hour)
+	for _, n := range []string{".shimau-report.part", ".shimau-.part", ".shimau-12a.part"} {
+		p := filepath.Join(dest, n)
+		write(t, p, "x")
+		os.Chtimes(p, past, past)
+	}
+	cleanStaleParts(dest)
+	for _, n := range []string{".shimau-report.part", ".shimau-.part", ".shimau-12a.part"} {
+		if _, err := os.Stat(filepath.Join(dest, n)); err != nil {
+			t.Fatalf("利用者のファイル %s を消した", n)
+		}
+	}
+	if !isPartName(".shimau-1234567890.part") {
+		t.Fatal("shimau の一時ファイル名を認識しない")
+	}
+}
+
+func TestCopyToTempKeepsPermission(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows は Unix の権限ビットを持たない")
+	}
+	_, dl, dest := setup(t)
+	src := filepath.Join(dl, "secret.txt")
+	write(t, src, "s")
+	os.Chmod(src, 0o600)
+	fi, _ := os.Stat(src)
+	tmp, in, err := copyToTemp(src, dest, fi)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.Close()
+	defer os.Remove(tmp)
+	if di, _ := os.Stat(tmp); di.Mode().Perm() != 0o600 {
+		t.Fatalf("権限が変わった: %v", di.Mode().Perm())
 	}
 }
 
