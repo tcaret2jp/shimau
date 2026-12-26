@@ -13,6 +13,7 @@ export const RETRY_ALARM = 'retryWaiting';
 
 export const WAIT_TEXT = {
   waiting: 'つながったら自動で移動します',
+  access: 'Mac で許可されたら自動で移動します',
   canceled: '待つのをやめました（ダウンロードフォルダにあります）',
   expired: `${WAIT_DAYS} 日たっても接続されなかったので、待つのをやめました（ダウンロードフォルダにあります）`,
   gone: 'ダウンロードフォルダにファイルが見つからないため、待つのをやめました',

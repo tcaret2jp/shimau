@@ -19,6 +19,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -174,6 +175,11 @@ const privacySettingsURL = "x-apple.systempreferences:com.apple.preference.secur
 // grantAccess はダウンロードフォルダと保存先を開けるか確かめる。開けなければ、設定の案内を出して false。
 // quiet なら、開けたときは何も出さない。result を渡すと、結果（ok / denied）をそのファイルに書く（インストーラーが待っている）
 func grantAccess(quiet bool, result string) bool {
+	return grantAccessMode(quiet, result, false)
+}
+
+// grantAccessMode：auto（ヘルパーが自動で開いた）なら、拒否されていても「設定を開く」の案内は 1 日 1 回まで
+func grantAccessMode(quiet bool, result string, auto bool) bool {
 	if result != "" {
 		_ = os.WriteFile(result, []byte("started"), 0o600) // インストーラーに「起動した」と知らせる
 	}
@@ -200,6 +206,15 @@ func grantAccess(quiet bool, result string) bool {
 			d = "~" + d[len(home):]
 		}
 		list = append(list, "・"+d)
+	}
+	if auto {
+		in, err := newInstaller()
+		if err != nil {
+			return false
+		}
+		if ok, _ := stampOnce(filepath.Join(in.dir, ".access-dialog"), accessDialogInterval, func() error { return nil }); !ok {
+			return false
+		}
 	}
 	msg := "shimau ヘルパーが次のフォルダを開けません（macOS に止められています）。\n\n" + strings.Join(list, "\n") +
 		"\n\n「設定を開く」→「shimau ヘルパー」のダウンロードフォルダなどをオンにしてください。" +
@@ -252,6 +267,83 @@ func confirmAccess(in *installer) bool {
 	return false
 }
 
+// autoRequestAccess は、許可がなくて止められたときに、ヘルパーが自分からアプリとして開き直して macOS の確認を出す。
+// Brave から起動されたヘルパーは裏で動いているため、そのままでは確認を出せない。
+// 何度も出さないよう 10 分に 1 回まで。いくつものヘルパーが同時に動いても 1 回だけになるよう、ファイルのロックの中で決める。
+// 確認を出すアプリを開けたときだけ true（出したばかり・開けなかったときは false：拡張機能は「許可する」ボタンを出す）
+func autoRequestAccess() bool {
+	in, err := newInstaller()
+	if err != nil {
+		return false
+	}
+	app := in.bundle
+	if checkOurBundle(app, in.exeName) != nil {
+		if app = runningBundle(); app == "" {
+			return false // アプリとして入っていない（古い置き方）：入れ直しの案内は拡張機能が出す
+		}
+	}
+	if err := os.MkdirAll(in.dir, 0o700); err != nil {
+		return false
+	}
+	ok, err := stampOnce(filepath.Join(in.dir, ".access-requested"), accessRequestInterval, func() error {
+		return startGrant(app, true, "", "--auto")
+	})
+	if err != nil {
+		log.Printf("autoRequestAccess: %v", err)
+	}
+	return ok
+}
+
+const (
+	accessRequestInterval = 10 * time.Minute
+	accessDialogInterval  = 24 * time.Hour // 自動で開いたときに「設定を開く」の案内を出す間隔（拒否されたあと、何度も出さない）
+)
+
+// stampOnce は、前回から interval たっていれば fn を実行して時刻を記録する（ロックの中で判定・記録するので、同時に動いても 1 回）。
+// fn が失敗したら記録を元に戻す。fn を実行して成功したときだけ true
+func stampOnce(stamp string, interval time.Duration, fn func() error) (bool, error) {
+	f, err := os.OpenFile(stamp, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		return false, err
+	}
+	defer syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+	old, _ := io.ReadAll(f)
+	if t, err := time.Parse(time.RFC3339, strings.TrimSpace(string(old))); err == nil && time.Since(t) < interval && time.Since(t) >= 0 {
+		return false, nil
+	}
+	write := func(b []byte) error {
+		if err := f.Truncate(0); err != nil {
+			return err
+		}
+		_, err := f.WriteAt(b, 0)
+		return err
+	}
+	if err := write([]byte(time.Now().Format(time.RFC3339))); err != nil {
+		return false, err
+	}
+	if err := fn(); err != nil {
+		_ = write(old)
+		return false, err
+	}
+	return true, nil
+}
+
+// checkAccess はダウンロードフォルダと保存先を開けるか確かめ、開けないものがあれば、自分から macOS の確認を出す
+func checkAccess() map[string]any {
+	denied := deniedDirs(accessTargets())
+	out := map[string]any{"denied": denied}
+	if len(denied) > 0 {
+		out["grant"] = autoRequestAccess()
+	} else {
+		out["denied"] = []string{}
+	}
+	return out
+}
+
 // requestAccess は、入っているヘルパーをアプリとして開き直して、許可の確認を出す。
 // Brave から起動されたヘルパーは裏で動いているため、macOS の確認を出せない
 func requestAccess() error {
@@ -274,8 +366,9 @@ func requestAccess() error {
 // startGrant はヘルパーをアプリとして開いて、許可を確かめさせる（許可がなければ macOS の確認が出る）。
 // Brave から起動されたヘルパーは裏で動いているため、自分では確認を出せない。
 // result を渡すと、結果（ok / denied）をそのファイルに書かせる
-func startGrant(app string, quiet bool, result string) error {
+func startGrant(app string, quiet bool, result string, extra ...string) error {
 	args := []string{"-n", "-a", app, "--args", "--grant"}
+	args = append(args, extra...)
 	if quiet {
 		args = append(args, "--quiet")
 	}

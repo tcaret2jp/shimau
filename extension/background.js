@@ -113,7 +113,7 @@ async function processDownload(id, decision) {
   try {
     res = await session((send) => moveIn(send, src, destDir));
   } catch (e) {
-    return fail(base, src, e.code, e.message, meta);
+    return fail(base, src, e.code, e.message, meta, e.grant);
   }
   await chrome.storage.session.remove([accessKey(destDir), accessKey('downloads')]); // 動かせた：許可の通知を忘れる
   const finalName = basename(res.path);
@@ -137,7 +137,7 @@ async function moveIn(send, src, destDir) {
   }
 }
 
-async function fail(base, src, code, detail, meta = {}) {
+async function fail(base, src, code, detail, meta = {}, grant = false) {
   const reason = reasonText(code, detail);
   // 保存先が見つからないだけなら、つながるのを待つ
   if (code === 'DEST_NOT_FOUND') {
@@ -153,6 +153,23 @@ async function fail(base, src, code, detail, meta = {}) {
   }
   if (isNoAccess(code, detail)) {
     const why = reasonText('NO_ACCESS');
+    if ((await currentOs()) === 'mac') {
+      // Mac：許可されるのを待って、自動で移動する（ヘルパーが自分で macOS の確認を出している：grant）
+      const historyId = await addHistory({ ...base, status: 'wait', reason: WAIT_TEXT.access, access: true, path: src });
+      await addWaiting({ historyId, src, ...base, ...meta, access: true });
+      if (grant) {
+        // 確認が出なかったとき（以前に拒否した など）のために「許可する」も残す
+        await notify({
+          title: `${base.destName} に保存するには、Mac の許可が必要です`,
+          message: `「shimau ヘルパー」がフォルダにアクセスする確認を出しました。「許可」を押すと、${base.filename} を自動で移動します（確認が出ないときは「許可する」）`,
+          action: { grant: true, open: src },
+          buttons: ['許可する', 'ダウンロードフォルダを開く'],
+        });
+      } else {
+        await notifyNoAccess(base.destName, `${base.filename} は、許可されたら自動で移動します`, src);
+      }
+      return;
+    }
     await addHistory({ ...base, status: 'fail', reason: detail ? `${why}（${detail}）` : why, path: src });
     await notifyNoAccess(base.destName, `${base.filename} はダウンロードフォルダに残しました`, src);
     return;
@@ -245,13 +262,18 @@ async function doRetry() {
       const all = [...byDir.values()].flat();
       const files = await send('checkFiles', { paths: all.map((w) => w.src) }).then((r) => r.result, () => null);
       const dropped = new Set();
+      let asked = false;
       if (files) {
         for (const w of all) {
           const st = sameFile(w, files[w.src]);
           if (st === 'same') continue;
           if (st === 'unknown') {
-            // 調べられない（許可がない）：消えたことにはせず、今回は動かさない
+            // 調べられない（許可がない）：消えたことにはせず、今回は動かさない。ヘルパーに確認を出させる（10 分に 1 回まで）
             dropped.add(w.historyId);
+            if (!asked && os === 'mac') {
+              asked = true;
+              await send('checkAccess').catch(() => {});
+            }
             await notifyNoAccessOnce('downloads', w.destName, `${w.filename} は、許可されたら移動します`, w.src);
             continue;
           }
@@ -280,7 +302,7 @@ async function doRetry() {
             });
             const key = w.destName;
             if (!moved.has(key)) moved.set(key, []);
-            moved.get(key).push({ name: finalName, path: res.path });
+            moved.get(key).push({ name: finalName, path: res.path, access: !!w.access });
           } catch (e) {
             if (e.code === 'NOT_CONNECTED') throw e;
             if (e.code === 'DEST_NOT_FOUND') break; // また外れた：次の確認で
@@ -300,7 +322,7 @@ async function doRetry() {
   } finally {
     for (const [destName, items] of moved) {
       await notify({
-        title: `${destName} がつながったので移動しました`,
+        title: items.every((i) => i.access) ? `許可されたので ${destName} に移動しました` : `${destName} がつながったので移動しました`,
         message: movedMessage(items.map((i) => i.name)),
         action: { open: items[0].path },
         buttons: ['フォルダを開く'],
@@ -550,12 +572,20 @@ function onBoot() {
   syncRetryAlarm().then(() => retryWaiting());
   syncUpdateAlarm();
 }
+
+// Mac：ヘルパーがダウンロードフォルダと保存先を開けるか確かめる。開けなければ、ヘルパーが自分から macOS の確認を出す
+async function checkAccessQuietly() {
+  if ((await currentOs()) !== 'mac') return;
+  await call('checkAccess').catch(() => {}); // 古いヘルパー（BAD_REQUEST）・未接続は何もしない
+}
+// 保存先をヘルパーに同期してから、開けるか確かめる（同期前だと、新しい保存先を確かめられない）
+const syncThenCheckAccess = () => syncQuietly().then(checkAccessQuietly);
 chrome.runtime.onStartup.addListener(() => {
-  syncQuietly();
+  syncThenCheckAccess();
   onBoot();
 });
 chrome.runtime.onInstalled.addListener(({ reason }) => {
-  syncQuietly();
+  syncThenCheckAccess();
   onBoot();
   if (reason === chrome.runtime.OnInstalledReason.UPDATE) noticeUpdated();
   // 初めて入れたときだけ、はじめての設定を開く（更新時は開かない）

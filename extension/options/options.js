@@ -528,11 +528,11 @@ function renderHistory() {
         const wait = h.status === 'wait';
         const d = byId.get(h.destId) || { name: h.destName, paths: {} };
         const note = ok
-          ? [h.movedLater ? `保存先がつながったので ${fmtTime(h.movedLater)} に移動しました` : '', h.renamed ? `同名ファイルがあったため「${h.renamed}」で保存` : '']
+          ? [h.movedLater ? `${h.access ? '許可された' : '保存先がつながった'}ので ${fmtTime(h.movedLater)} に移動しました` : '', h.renamed ? `同名ファイルがあったため「${h.renamed}」で保存` : '']
               .filter(Boolean)
               .join('。')
           : wait
-            ? WAIT_TEXT.waiting
+            ? (h.access ? WAIT_TEXT.access : WAIT_TEXT.waiting)
             : h.reason + (/ダウンロードフォルダ/.test(h.reason || '') ? '' : '（ダウンロードフォルダに残しました）');
         return `<tr data-path="${esc(h.path)}" title="フォルダを開く"><td class="fn-cell"><div class="fn">${esc(h.filename)}</div>${
           note ? `<div class="reason${wait ? ' w' : ''}">${esc(note)}</div>` : ''
@@ -542,7 +542,7 @@ function renderHistory() {
             ok
               ? `<span class="res ok">${svg('check')}成功</span>`
               : wait
-                ? `<span class="res w">${svg('clock')}接続待ち</span>`
+                ? `<span class="res w">${svg('clock')}${h.access ? '許可待ち' : '接続待ち'}</span>`
                 : `<span class="res ng">${svg('x')}失敗</span>`
           }</td>
           <td class="muted small" style="white-space:nowrap">${fmtTime(h.time)}</td></tr>`;

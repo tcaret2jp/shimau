@@ -18,7 +18,7 @@ import (
 	"strings"
 )
 
-const version = "0.3.2"
+const version = "0.3.3"
 
 // 受け取るメッセージの上限（Chrome → ホストは最大 64MiB だが、ここでは十分小さくてよい）
 const maxMessage = 1 << 20
@@ -56,7 +56,7 @@ func main() {
 	}
 	// Mac：アクセスの確認（macOS の許可の確認を出す）。インストール後・更新後・拡張機能の「許可する」から、アプリとして開かれる
 	if hasArg(os.Args, "--grant") {
-		grantAccess(hasArg(os.Args, "--quiet"), argValue(os.Args, "--result="))
+		grantAccessMode(hasArg(os.Args, "--quiet"), argValue(os.Args, "--result="), hasArg(os.Args, "--auto"))
 		return
 	}
 	// ダブルクリックで開かれたとき（Brave からの起動ではないとき）はインストーラーとして動く
@@ -129,6 +129,9 @@ func (a *app) handle(req request) map[string]any {
 	case "openFolder":
 		err = openFolder(req.Path, req.Reveal)
 		out = map[string]any{}
+	case "checkAccess":
+		// Mac：ダウンロードフォルダと保存先を開けるか。開けなければ、ヘルパーが自分で macOS の確認を出す
+		out = checkAccess()
 	case "requestAccess":
 		// Mac：ヘルパーをアプリとして開き、macOS の許可の確認を出す（Brave から起動されたヘルパーは確認を出せないため）
 		err = requestAccess()
@@ -138,7 +141,12 @@ func (a *app) handle(req request) map[string]any {
 	}
 	if err != nil {
 		log.Printf("%s: %v", req.Cmd, err)
-		return errorResponse(err)
+		res := errorResponse(err)
+		// Mac：許可がなくて止められた。ヘルパーが自分をアプリとして開き直して、macOS の確認を出す
+		if res["code"] == "NO_ACCESS" && autoRequestAccess() {
+			res["grant"] = true
+		}
+		return res
 	}
 	if out == nil {
 		out = map[string]any{}

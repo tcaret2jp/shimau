@@ -49,7 +49,11 @@ export async function session(fn) {
 
 function check(res) {
   if (!res) throw new HelperError('NOT_CONNECTED', 'ヘルパーから応答がありません');
-  if (!res.ok) throw new HelperError(res.code || 'ERROR', res.message || '不明なエラー');
+  if (!res.ok) {
+    const e = new HelperError(res.code || 'ERROR', res.message || '不明なエラー');
+    if (res.grant) e.grant = true; // Mac：ヘルパーが自分で許可の確認を出した
+    throw e;
+  }
   return res;
 }
 
