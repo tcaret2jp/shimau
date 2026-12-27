@@ -227,7 +227,7 @@ $('ai-test').onclick = async () => {
   $('ai-test').disabled = true;
   $('ai-state').className = 'pill';
   $('ai-state').textContent = '確認しています…';
-  const r = await fetch(AI_API, { credentials: 'omit', signal: AbortSignal.timeout(8000) }).then((x) => (x.ok ? x.json() : null), () => null);
+  const r = await fetch(AI_API, { credentials: 'omit', signal: AbortSignal.timeout(8000) }).then((x) => (x.ok ? x.json() : null)).catch(() => null);
   $('ai-state').className = `pill ${r?.ready ? 'ok' : 'ng'}`;
   $('ai-state').textContent = r?.ready ? '使えます' : r ? '準備中です' : 'つながりません';
   $('ai-test').disabled = false;
@@ -604,7 +604,8 @@ $('history').addEventListener('click', async (e) => {
   if (c) {
     c.disabled = true;
     const r = await chrome.runtime.sendMessage({ type: 'waiting:cancel', historyId: c.dataset.cancel }).catch(() => null);
-    if (r?.found) toast(`${r.filename} の接続待ちをやめました（ダウンロードフォルダにあります）`);
+    if (r?.moving) toast(WAIT_TEXT.moving);
+    else if (r?.found) toast(`${r.filename} の接続待ちをやめました（ダウンロードフォルダにあります）`);
     else toast('このファイルはもう接続待ちではありません');
     return;
   }

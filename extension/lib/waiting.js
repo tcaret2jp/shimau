@@ -18,6 +18,7 @@ export const WAIT_TEXT = {
   expired: `${WAIT_DAYS} 日たっても接続されなかったので、待つのをやめました（ダウンロードフォルダにあります）`,
   gone: 'ダウンロードフォルダにファイルが見つからないため、待つのをやめました',
   replaced: 'ダウンロードフォルダのファイルが別のファイルに変わっていたため、待つのをやめました',
+  moving: '移動を始めているため、取り消せません',
   destRemoved: '保存先が削除されたため、待つのをやめました（ダウンロードフォルダにあります）',
 };
 
@@ -57,6 +58,9 @@ export function sameFile(w, info) {
   if (!info) return 'gone';
   if (info.denied) return 'unknown'; // OS に止められて調べられない（消えたのではない）：今回は動かさず、待ち続ける
   if (w.size != null && info.size !== w.size) return 'replaced';
+  // 接続待ちにしたときに調べたファイルと違う（更新時刻は、ドライブによる細かさの違いだけ見逃す）
+  if (w.file && (info.size !== w.file.size || Math.abs(info.mtime - w.file.mtime) > 2000)) return 'replaced';
+  if (w.file?.id && info.id && info.id !== w.file.id) return 'replaced';
   // ダウンロードが終わったあとに書き換えられている（2 分の余裕を見る）
   if (w.endTime && info.mtime > w.endTime + 2 * 60 * 1000) return 'replaced';
   return 'same';
@@ -70,21 +74,28 @@ export async function addWaiting(w) {
   });
 }
 
+/** 接続待ちから外す。もう待っていなければ false（小窓に移った・動かし終えた） */
+export async function takeWaiting(historyId, canTake = () => true) {
+  let taken = false;
+  await updateWaiting((list) => {
+    const i = list.findIndex((x) => x.historyId === historyId);
+    if (i < 0 || !canTake()) return false;
+    list.splice(i, 1);
+    taken = true;
+  });
+  return taken;
+}
+
 /**
  * 待つのをやめる／移動できたときに、接続待ちから外して履歴を書き換える。
  * 履歴を消去していて元の記録がないときは、新しく足す。
  */
 export async function resolveWaiting(w, patch) {
-  await updateWaiting((list) => {
-    const i = list.findIndex((x) => x.historyId === w.historyId);
-    if (i < 0) return false;
-    list.splice(i, 1);
-  });
+  await takeWaiting(w.historyId);
   const found = await updateHistory(w.historyId, patch);
-  if (!found) {
-    const { historyId, since, src, ai, page, ...rest } = w;
-    await addHistory({ ...rest, path: src, ...patch });
-  }
+  if (found) return w.historyId;
+  const { historyId, since, src, ai, page, ruleId, file, ...rest } = w;
+  return addHistory({ ...rest, path: src, ...patch });
 }
 
 /** 画面の「待つのをやめる」 */

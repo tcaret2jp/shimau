@@ -1,10 +1,10 @@
 // バックグラウンド：ダウンロードを監視し、ルールに一致したものだけ完了後にヘルパーで移動する
 // あわせて、保存先の接続待ち（lib/waiting.js）とアップデート（lib/update.js）を受け持つ
 import { findRule, pickSourceHost } from './lib/domain.js';
-import { loadConfig, addHistory, updateHistory, updateWaiting, updatePicks, newId, currentOs } from './lib/store.js';
+import { loadConfig, addHistory, updateHistory, updateWaiting, updatePicks, waitingToPick, newId, currentOs } from './lib/store.js';
 import { classify, pageOf, addRecent, placeName, MAX_FOLDERS } from './lib/subfolder.js';
 import { call, session, reasonText, isNoAccess } from './lib/native.js';
-import { planRetry, addWaiting, resolveWaiting, cancelWaiting, movedMessage, sameFile, WAIT_TEXT, RETRY_ALARM } from './lib/waiting.js';
+import { planRetry, addWaiting, resolveWaiting, cancelWaiting, takeWaiting, movedMessage, sameFile, WAIT_TEXT, RETRY_ALARM } from './lib/waiting.js';
 import {
   UPDATE_ALARM,
   CHECK_MINUTES,
@@ -38,10 +38,11 @@ async function decide(item) {
   const { rules, dests } = await loadConfig();
   if (!rules.some((r) => r.enabled)) return null;
   let tabUrl = null;
+  let active = null;
   if (!item.referrer) {
     // referrer が取れないときは、今開いているタブで判定する
-    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true }).catch(() => []);
-    tabUrl = tab?.url || null;
+    [active] = await chrome.tabs.query({ active: true, lastFocusedWindow: true }).catch(() => []);
+    tabUrl = active?.url || null;
   }
   const host = pickSourceHost({ referrer: item.referrer, tabUrl, finalUrl: item.finalUrl, url: item.url });
   const rule = findRule(rules, host);
@@ -51,10 +52,9 @@ async function decide(item) {
   const decision = { ruleId: rule.id, destId: dest.id, site: host };
   if (rule.ai) {
     // AI に渡すページの情報は、完了するころには別のページに移っていることがあるので、ここで覚える
-    const tabs = await chrome.tabs.query({}).catch(() => []);
-    const [active] = await chrome.tabs.query({ active: true, lastFocusedWindow: true }).catch(() => []);
+    const tabs = item.referrer ? await chrome.tabs.query({}).catch(() => []) : [];
     decision.ai = true;
-    decision.page = pageOf(tabs, item.referrer, active);
+    decision.page = pageOf({ referrer: item.referrer, tabs, active, host });
   }
   await chrome.storage.session.set({ [pendingKey(item.id)]: decision });
   // 判定している間にキャンセルされていたら、残さない（キャンセル時の forget より後に書いてしまうため）
@@ -114,13 +114,18 @@ async function processDownload(id, decision) {
   const base = { filename: name, site: decision.site, destId: dest.id, destName: dest.name };
 
   // 接続待ちにしたとき、あとで「同じファイルか」を確かめるための情報
-  const extra = decision.ai ? { ai: true, page: decision.page } : {};
+  const extra = decision.ai ? { ai: true, page: decision.page, ruleId: decision.ruleId } : {};
   const meta = { ...extra, size: item.fileSize > 0 ? item.fileSize : undefined, endTime: item.endTime ? Date.parse(item.endTime) : Date.now() };
   if (!destDir) return fail(base, src, 'NO_PATH');
 
   let res;
   try {
-    res = await session((send) => sortIn(send, { src, ...base, ...meta }, destDir));
+    res = await session(async (send) => {
+      // 待っている間・選んでいる間に別のファイルに入れ替わったら動かさないように、今のファイルを覚えておく
+      const info = await send('checkFiles', { paths: [src] }).then((r) => r.result?.[src], () => null);
+      if (info && !info.denied) meta.file = info;
+      return sortIn(send, { src, ...base, ...meta }, destDir);
+    });
   } catch (e) {
     return fail(base, src, e.code, e.message, meta, e.grant);
   }
@@ -129,17 +134,23 @@ async function processDownload(id, decision) {
 }
 
 // 動かせたあとの記録と通知。job.historyId があれば、その履歴を書き換える（接続待ちだったもの）
-async function saved(job, { path, sub }, destDir, { quiet = false } = {}) {
+async function saved(job, { path, sub, file }, destDir) {
   await chrome.storage.session.remove([accessKey(destDir), accessKey('downloads')]); // 動かせた：許可の通知を忘れる
   const finalName = basename(path);
   const renamed = finalName !== job.filename ? finalName : undefined;
   const historyId = await record(job, { status: 'ok', path, sub: sub || undefined, renamed, reason: undefined, ...(job.historyId ? { movedLater: Date.now() } : {}) });
-  if (quiet) return;
+  await notifySaved(job, historyId, { path, sub, file });
+}
+
+// 「〇〇 に保存しました」。AI で分けるルールなら「変更する」を付ける（file がない：フォルダを分けられない古いヘルパー）
+async function notifySaved(job, historyId, { path, sub, file }) {
+  const finalName = basename(path);
+  const change = job.ai && file ? { ...baseOf(job), historyId, path, file } : undefined;
   await notify({
     title: `${placeName(job.destName, sub)} に保存しました`,
-    message: renamed ? `${finalName}（同名ファイルがあったため名前を変更）` : finalName,
-    action: { open: path, change: job.ai ? { ...baseOf(job), historyId, path } : undefined },
-    buttons: job.ai ? ['フォルダを開く', '変更する'] : ['フォルダを開く'],
+    message: finalName !== job.filename ? `${finalName}（同名ファイルがあったため名前を変更）` : finalName,
+    action: { open: path, change },
+    buttons: change ? ['フォルダを開く', '変更する'] : ['フォルダを開く'],
   });
 }
 
@@ -153,138 +164,217 @@ async function record(job, patch) {
 
 /* ---------- サブフォルダへの振り分け（要件 F9） ---------- */
 
+// 今もそのルールで AI を使ってよいか（接続を待っている間などに変えられたら、外部に送らない）
+async function aiAllowed(job) {
+  const { rules } = await loadConfig();
+  const r = findRule(rules, job.site); // サイトの指定が変わっていることもある
+  return !!r && r.id === job.ruleId && !!r.ai && r.destId === job.destId;
+}
+
 // 保存先に入れる。AI で分けるルールなら入れるフォルダを決めてから。
-// { path, sub } 動かした ／ { ask: { folders, suggest, why } } 選んでもらう必要がある
-async function sortIn(send, job, destDir) {
-  if (!job.ai) return { path: (await moveIn(send, job.src, destDir)).path };
+// { path, sub, file } 動かした ／ { ask: { folders, suggest, why, file, destDir } } 選んでもらう必要がある
+// claim：動かす直前に呼ぶ。待つのをやめていたら例外にして、動かさない
+async function sortIn(send, job, destDir, claim = async () => {}) {
+  const put = async (sub = '', file = job.file) => {
+    await claim();
+    const r = await moveIn(send, job.src, destDir, sub, file);
+    return { path: r.path, file: r.file, sub };
+  };
+  if (!job.ai || !(await aiAllowed(job))) return put();
   let list;
   try {
     list = await withSync(send, 'listFolders', { destDir, src: job.src });
   } catch (e) {
-    if (e.code !== 'BAD_REQUEST') throw e; // 古いヘルパーにはない：保存先の直下に入れる
-    list = { folders: [] };
+    if (e.code !== 'BAD_REQUEST') throw e;
+    return put(); // 古いヘルパーにはない：保存先の直下に入れる
   }
   const { folders, more } = list;
-  if (!folders.length) return { path: (await moveIn(send, job.src, destDir)).path };
-  if (more || folders.length > MAX_FOLDERS) return { ask: { folders, why: 'many' } };
+  const file = job.file || list.file; // 小窓から接続待ちに戻ったものは、はじめに調べたファイルと比べる
+  if (!folders.length) return put('', file);
+  const ask = (why, extra = {}) => ({ ask: { folders, why, file, destDir, ...extra } });
+  if (more || folders.length > MAX_FOLDERS) return ask('many');
+  if (!(await aiAllowed(job))) return put('', file); // 送る直前にもう一度確かめる
   let r;
   try {
     r = await classify({ filename: job.filename, page: job.page, folders });
   } catch (e) {
     console.warn('classify failed', e.message);
-    return { ask: { folders, why: 'offline' } };
+    return ask(e.preparing ? 'preparing' : 'offline');
   }
-  if (!r.sub) return { ask: { folders, why: 'unsure', suggest: r.suggest } };
+  if (!r.sub) return ask('unsure', { suggest: r.suggest });
   try {
-    return { path: (await moveIn(send, job.src, destDir, r.sub)).path, sub: r.sub };
+    return await put(r.sub, file);
   } catch (e) {
-    if (e.code === 'SUB_NOT_FOUND') return { ask: { folders: folders.filter((f) => f !== r.sub), why: 'unsure' } };
+    if (e.code === 'SUB_NOT_FOUND') return ask('unsure', { folders: folders.filter((f) => f !== r.sub) });
     throw e;
   }
 }
 
 const PICK_WIN = 'pickerWin'; // 小窓のウィンドウの id（storage.session）
-let pickerQueue = Promise.resolve(); // 小窓を二重に開かない
+let pickerQueue = Promise.resolve(); // 小窓を開く・閉じるのは 1 つずつ
+function inPickerQueue(fn) {
+  const p = pickerQueue.then(fn);
+  pickerQueue = p.catch(() => {});
+  return p;
+}
 
 // 選んでもらうファイルを加えて、小窓を出す（開いていればその中で順に選ぶ）
 async function addPick(pick) {
+  await recovered;
   await updatePicks((list) => void list.push({ id: newId(), ...pick }));
-  pickerQueue = pickerQueue.then(showPicker).catch(async (e) => {
+  await openPicker();
+}
+const openPicker = () =>
+  inPickerQueue(showPicker).catch(async (e) => {
     console.error('picker failed', e);
     await flushPicks(); // 小窓を出せないときは、保存先の直下に入れる
   });
-  return pickerQueue;
+
+async function pickerWindow() {
+  const { [PICK_WIN]: id } = await chrome.storage.session.get(PICK_WIN);
+  if (id == null) return null;
+  return chrome.windows.get(id).then(() => id, () => null);
 }
 
 async function showPicker() {
-  const { [PICK_WIN]: id } = await chrome.storage.session.get(PICK_WIN);
-  if (id != null) {
-    const ok = await chrome.windows.update(id, { focused: true }).then(() => true, () => false);
-    if (ok) return;
-  }
+  const id = await pickerWindow();
+  if (id != null) return void (await chrome.windows.update(id, { focused: true }));
   const w = await chrome.windows.create({ url: chrome.runtime.getURL('picker/picker.html'), type: 'popup', width: 440, height: 640, focused: true });
   await chrome.storage.session.set({ [PICK_WIN]: w.id });
 }
+
+// 全部選び終わったら閉じる。先に id を忘れるので、閉じたときの処理は動かず、次のファイルは新しい窓で出る
+const closePickerIfDone = () =>
+  inPickerQueue(async () => {
+    const { picks = [] } = await chrome.storage.local.get('picks');
+    const id = await pickerWindow();
+    if (picks.length || id == null) return;
+    await chrome.storage.session.remove(PICK_WIN);
+    await chrome.windows.remove(id).catch(() => {});
+  });
 
 chrome.windows.onRemoved.addListener(async (id) => {
   const s = await chrome.storage.session.get(PICK_WIN);
   if (s[PICK_WIN] !== id) return;
   await chrome.storage.session.remove(PICK_WIN);
+  await recovered;
   await flushPicks();
 });
 
+// サービスワーカーが動き出すたびに、前回の途中で止まったファイルを片付ける。
+// 処理中の印を外し（stale：もう動かし終えているかもしれない）、小窓がなければ保存先の直下に入れる
+const recovered = (async () => {
+  await updatePicks((list) => {
+    if (!list.some((x) => x.busy)) return false;
+    for (const x of list) if (x.busy) [x.busy, x.stale] = [undefined, true];
+  });
+  if ((await pickerWindow()) == null) await flushPicks();
+})().catch((e) => console.warn('recover failed', e));
+
 // 処理するファイルを取る（小窓のボタンと、窓を閉じたときの処理が重ならないように印を付ける）
-async function claimPick(id, { force = false } = {}) {
+async function claimPick(id) {
   let pick = null;
   await updatePicks((list) => {
     const p = list.find((x) => x.id === id);
-    if (!p || (p.busy && !force)) return false;
+    if (!p || p.busy) return false;
     p.busy = true;
     pick = { ...p };
   });
   return pick;
 }
+const patchPick = (id, patch) => updatePicks((list) => {
+  const p = list.find((x) => x.id === id);
+  if (!p) return false;
+  Object.assign(p, patch);
+});
 const dropPick = (id) => updatePicks((list) => {
   const i = list.findIndex((x) => x.id === id);
   if (i < 0) return false;
   list.splice(i, 1);
 });
 
-// 選ばれなかったファイルを保存先の直下に入れる。boot：前回の途中で止まったものも含める（ブラウザの起動時）
-async function flushPicks({ boot = false } = {}) {
+// 選ばれなかったファイルを保存先の直下に入れる
+async function flushPicks() {
   const { picks = [] } = await chrome.storage.local.get('picks');
   for (const { id } of picks) {
-    const p = await claimPick(id, { force: boot });
+    const p = await claimPick(id);
     if (!p) continue;
-    if (p.path) await dropPick(id); // 「変更する」をやめただけ：今の場所のまま
-    else await finishPick(p, '', { boot });
+    if (p.path) {
+      await settleMoved(p); // 途中で止まっていなければ「変更する」をやめただけ：今の場所のまま
+      await dropPick(id);
+    } else await finishPick(p, '');
   }
 }
 
-// 選ばれたフォルダに入れて、小窓の一覧から外す。名前が使えないなど、選び直せるときは { ok: false } を返す
-async function finishPick(p, sub, { create = false, boot = false } = {}) {
+// 前回、動かし終えた直後に止まっていたら、履歴だけ仕上げて true（元の場所にまだあれば、動かしていない）
+async function settleMoved(p) {
+  if (!p.stale || !p.target || !p.file) return false;
+  const src = p.path || p.src;
+  const path = await session(async (send) => {
+    if ((await send('checkFiles', { paths: [src] })).result?.[src]) return '';
+    return (await send('findMoved', { src, destDir: p.target.destDir, sub: p.target.sub, file: p.file })).path; // 連番が付いていることもある
+  }).catch(() => '');
+  if (!path) return false;
+  const name = basename(path);
+  await record(p, { status: 'ok', path, sub: p.target.sub || undefined, renamed: name !== p.filename ? name : undefined, reason: undefined });
+  return true;
+}
+
+// 選ばれたフォルダに入れて、小窓の一覧から外す。選び直せるときは { ok: false } を返す
+async function finishPick(p, sub, { create = false, chosen = false } = {}) {
   const [{ dests }, os] = await Promise.all([loadConfig(), currentOs()]);
   const destDir = dests.find((d) => d.id === p.destId)?.paths?.[os];
   const key = `pick:${p.id}`;
   running.add(key); // 移動の途中で更新しない
   try {
     if (!destDir) throw Object.assign(new Error(''), { code: 'NO_PATH' });
+    if (chosen && destDir !== p.destDir) {
+      // 選んでいる間に、保存先のフォルダが設定で変えられた：新しい候補で選び直してもらう
+      const { folders } = await session((send) => withSync(send, 'listFolders', { destDir }));
+      await patchPick(p.id, { busy: undefined, folders, destDir, suggest: undefined });
+      return { ok: false, message: '保存先のフォルダが変更されました。もう一度選んでください' };
+    }
     const res = await session(async (send) => {
       let name = sub;
       if (create) name = (await withSync(send, 'createFolder', { destDir, sub })).name;
-      const r = p.path ? await withSync(send, 'relocate', { path: p.path, destDir, sub: name }) : await moveIn(send, p.src, destDir, name);
-      return { path: r.path, sub: name };
+      await patchPick(p.id, { target: { destDir, sub: name } }); // 途中で止まったときに確かめる場所
+      const r = p.path
+        ? await withSync(send, 'relocate', { path: p.path, destDir, sub: name, file: p.file })
+        : await moveIn(send, p.src, destDir, name, p.file);
+      return { path: r.path, file: r.file, sub: name };
     });
     if (create) await updatePicks((list) => list.forEach((x) => x.destId === p.destId && !x.folders.includes(res.sub) && x.folders.push(res.sub)));
     if (res.sub) {
       const { recentSubs = {} } = await chrome.storage.local.get('recentSubs');
       await chrome.storage.local.set({ recentSubs: { ...recentSubs, [p.destId]: addRecent(recentSubs[p.destId], res.sub) } });
     }
-    await dropPick(p.id);
     if (p.path) {
       const finalName = basename(res.path);
       await record(p, { status: 'ok', path: res.path, sub: res.sub || undefined, renamed: finalName !== p.filename ? finalName : undefined });
-    } else await saved({ ...p, ai: true }, res, destDir, { quiet: boot });
+    } else await saved({ ...p, ai: true }, res, destDir);
+    await dropPick(p.id);
     return { ok: true };
   } catch (e) {
     if (e.code === 'SUB_NOT_ALLOWED' || e.code === 'SUB_NOT_FOUND') {
-      await updatePicks((list) => list.forEach((x) => x.id === p.id && delete x.busy));
+      await patchPick(p.id, { busy: undefined });
       // 動かしている間に窓が閉じられていたら、選び直せないので保存先の直下に入れる
-      if ((await chrome.storage.session.get(PICK_WIN))[PICK_WIN] == null) await flushPicks();
+      if ((await pickerWindow()) == null) await flushPicks();
       return { ok: false, message: reasonText(e.code, e.message) };
     }
-    await dropPick(p.id);
-    if (p.path) {
+    if (e.code === 'SRC_NOT_FOUND' && (await settleMoved(p))) {
+      // 動かし終えていた
+    } else if (p.path) {
       // ファイルは今の場所に残っている
       await notify({ title: 'フォルダを変更できませんでした', message: `${reasonText(e.code, e.message)}\n${p.filename}`, action: { open: p.path }, buttons: ['フォルダを開く'] });
-    } else if (!(boot && e.code === 'SRC_NOT_FOUND')) {
-      // （起動時に見つからないのは、前回の終了の直前に動かし終えていたもの）
-      const { size, endTime, page } = p;
-      await fail(baseOf(p), p.src, e.code, e.message, { size, endTime, page, ai: true }, e.grant, p.historyId);
+    } else {
+      const { size, endTime, page, ruleId, file } = p;
+      await fail(baseOf(p), p.src, e.code, e.message, { size, endTime, page, ruleId, file, ai: true }, e.grant, p.historyId);
     }
+    await dropPick(p.id);
     return { ok: true };
   } finally {
     running.delete(key);
+    await closePickerIfDone();
   }
 }
 
@@ -295,14 +385,15 @@ async function changeFolder(c) {
     const destDir = dests.find((d) => d.id === c.destId)?.paths?.[os];
     if (!destDir) throw Object.assign(new Error(''), { code: 'NO_PATH' });
     const { folders } = await session((send) => withSync(send, 'listFolders', { destDir }));
-    await addPick({ ...c, folders, why: 'change' });
+    await addPick({ ...c, folders, destDir, why: 'change' });
   } catch (e) {
     await notify({ title: 'フォルダを変更できませんでした', message: `${reasonText(e.code, e.message)}\n${c.filename}`, action: { open: c.path }, buttons: ['フォルダを開く'] });
   }
 }
 
 // 1 回の接続の中で「移動 →（許可リストが古ければ）同期 → 再移動」まで済ませる
-const moveIn = (send, src, destDir, sub = '') => withSync(send, 'move', { src, destDir, sub });
+// file：選ぶ前の大きさと更新時刻。違っていたら別のファイルなので、ヘルパーが断る（SRC_CHANGED）
+const moveIn = (send, src, destDir, sub = '', file = undefined) => withSync(send, 'move', { src, destDir, sub, file });
 async function withSync(send, cmd, args) {
   try {
     return await send(cmd, args);
@@ -413,6 +504,7 @@ async function syncRetryAlarm(list) {
 }
 
 let retrying = null;
+const movingWaits = new Set(); // 動かし始めた接続待ち（取り消しと重ならないように）
 
 // 許可がない保存先の通知は 1 回だけ（storage.session に覚える：サービスワーカーが止まっても忘れない。移動できたら忘れる）
 const accessKey = (dir) => `noaccess:${dir}`;
@@ -472,31 +564,37 @@ async function doRetry() {
           const { waiting: now = [] } = await chrome.storage.local.get('waiting');
           if (!now.some((x) => x.historyId === w.historyId)) continue;
           try {
-            const res = await sortIn(send, w, dir);
+            const res = await sortIn(send, w, dir, async () => {
+              movingWaits.add(w.historyId); // 先に印を付けてから確かめる（この後の取り消しは断る）
+              let found = false;
+              await updateWaiting((l) => ((found = l.some((x) => x.historyId === w.historyId)), false));
+              if (!found) throw Object.assign(new Error(''), { code: 'CANCELED' });
+            });
             if (res.ask) {
-              // 選んでもらう：接続待ちから外す（履歴は、入れたあとに書き換える）
-              await updateWaiting((l) => {
-                const i = l.findIndex((x) => x.historyId === w.historyId);
-                if (i < 0) return false;
-                l.splice(i, 1);
-              });
-              await addPick({ ...w, ...res.ask });
+              // 選んでもらう（待つのをやめていたら何もしない）。履歴は、入れたあとに書き換える
+              await recovered;
+              if (await waitingToPick(w.historyId, { ...w, ...res.ask, id: newId() })) await openPicker();
               continue;
             }
             await chrome.storage.session.remove([accessKey(dir), accessKey('downloads')]); // 動かせた：許可の通知を忘れる
             const finalName = basename(res.path);
-            await resolveWaiting(w, {
+            const historyId = await resolveWaiting(w, {
               status: 'ok',
               path: res.path,
-              sub: res.sub,
+              sub: res.sub || undefined,
               reason: undefined,
               renamed: finalName !== w.filename ? finalName : undefined,
               movedLater: Date.now(),
             });
+            if (w.ai && res.file) {
+              await notifySaved(w, historyId, res); // 1 件ずつ「変更する」を付ける
+              continue;
+            }
             const key = w.destName;
             if (!moved.has(key)) moved.set(key, []);
             moved.get(key).push({ name: finalName, path: res.path, access: !!w.access });
           } catch (e) {
+            if (e.code === 'CANCELED') continue;
             if (e.code === 'NOT_CONNECTED') throw e;
             if (e.code === 'DEST_NOT_FOUND') break; // また外れた：次の確認で
             if (isNoAccess(e.code, e.message)) {
@@ -504,8 +602,11 @@ async function doRetry() {
               await notifyNoAccessOnce(dir, w.destName, `${w.filename} は、許可されたら移動します`, w.src);
               break;
             }
-            if (e.code === 'SRC_NOT_FOUND') await resolveWaiting(w, { status: 'fail', reason: WAIT_TEXT.gone });
+            if (e.code === 'SRC_CHANGED') await resolveWaiting(w, { status: 'fail', reason: WAIT_TEXT.replaced });
+            else if (e.code === 'SRC_NOT_FOUND') await resolveWaiting(w, { status: 'fail', reason: WAIT_TEXT.gone });
             else await resolveWaiting(w, { status: 'fail', reason: reasonText(e.code, e.message) + '（ダウンロードフォルダにあります）' });
+          } finally {
+            movingWaits.delete(w.historyId);
           }
         }
       }
@@ -685,13 +786,16 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       const { waiting = [] } = await chrome.storage.local.get('waiting');
       const w = waiting.find((x) => x.historyId === msg.historyId);
       if (!w) return { ok: true, found: false };
+      // 外せたときだけ取り消しにする（動かし始めた・小窓に移ったものは取り消せない）
+      if (!(await takeWaiting(w.historyId, () => !movingWaits.has(w.historyId)))) return { ok: true, found: false, moving: true };
       await cancelWaiting(w);
       return { ok: true, found: true, filename: w.filename };
     },
     // 小窓：sub に入れる（空なら保存先の直下）。create なら作ってから
     'pick:choose': async () => {
+      await recovered;
       const p = await claimPick(msg.id);
-      return p ? finishPick(p, String(msg.sub || ''), { create: !!msg.create }) : { ok: true };
+      return p ? finishPick(p, String(msg.sub || ''), { create: !!msg.create, chosen: true }) : { ok: true };
     },
     'update:check': () => checkUpdate({ manual: true }).then((u) => ({ ok: true, update: u })),
     'update:apply': () => applyUpdate(),
@@ -770,9 +874,8 @@ chrome.storage.onChanged.addListener((changes, area) => {
 });
 
 function onBoot() {
-  // 選ぶ前に終了したものを保存先の直下に入れてから、接続待ちを確かめる
-  flushPicks({ boot: true })
-    .catch((e) => console.warn('flushPicks failed', e))
+  // 選ぶ前に終了したものを片付けてから（recovered）、接続待ちを確かめる
+  recovered
     .then(() => syncRetryAlarm())
     .then(() => retryWaiting());
   syncUpdateAlarm();

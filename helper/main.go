@@ -33,6 +33,8 @@ type request struct {
 	StartDir string   `json:"startDir"`
 	// 保存先のすぐ下のフォルダの名前（空なら保存先の直下）
 	Sub string `json:"sub"`
+	// 選んでもらっている間に別のファイルに入れ替わっていないかを確かめるための、元の大きさと更新時刻
+	File *fileInfo `json:"file"`
 	// applyUpdate：今の拡張機能の版
 	ExtVersion string `json:"extVersion"`
 }
@@ -112,8 +114,8 @@ func (a *app) handle(req request) map[string]any {
 		out = map[string]any{}
 	case "move":
 		var p string
-		p, err = a.moveTo(req.Src, req.DestDir, req.Sub)
-		out = map[string]any{"path": p}
+		p, err = a.moveTo(req.Src, req.DestDir, req.Sub, req.File)
+		out = map[string]any{"path": p, "file": statFile(p)}
 	case "listFolders":
 		out, err = a.listFolders(req.DestDir, req.Src)
 	case "createFolder":
@@ -122,12 +124,16 @@ func (a *app) handle(req request) map[string]any {
 		out = map[string]any{"name": name}
 	case "relocate":
 		var p string
-		p, err = a.relocate(req.Path, req.DestDir, req.Sub)
-		out = map[string]any{"path": p}
+		p, err = a.relocate(req.Path, req.DestDir, req.Sub, req.File)
+		out = map[string]any{"path": p, "file": statFile(p)}
 	case "checkPaths":
 		out = map[string]any{"result": checkPaths(req.Paths)}
 	case "checkFiles":
 		out = map[string]any{"result": checkFiles(req.Paths)}
+	case "findMoved":
+		var p string
+		p, err = a.findMoved(req.Src, req.DestDir, req.Sub, req.File)
+		out = map[string]any{"path": p} // 見つからなければ空文字
 	case "checkUpdate":
 		out, err = a.checkUpdate()
 	case "applyUpdate":

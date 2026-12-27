@@ -51,6 +51,22 @@ export const updateDests = (fn) => updateList('dests', fn);
 export const updateWaiting = (fn) => updateList('waiting', fn);
 export const updatePicks = (fn) => updateList('picks', fn);
 
+/** 接続待ちから「選んでもらう」へ 1 回の書き込みで移す（途中で止まっても、どちらかには残るように）。もう待っていなければ false */
+export function waitingToPick(historyId, pick) {
+  const run = async () => {
+    const { waiting = [], picks = [] } = await chrome.storage.local.get(['waiting', 'picks']);
+    const i = waiting.findIndex((x) => x.historyId === historyId);
+    if (i < 0) return false;
+    waiting.splice(i, 1);
+    picks.push(pick);
+    await chrome.storage.local.set({ waiting, picks });
+    return true;
+  };
+  const p = listQueue.then(run, run);
+  listQueue = p.catch(() => {});
+  return p;
+}
+
 // 同時に完了したダウンロードの記録が上書きし合わないよう、1件ずつ順番に書く
 let historyQueue = Promise.resolve();
 function queueHistory(run) {

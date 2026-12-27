@@ -5,6 +5,7 @@ import { orderFolders } from '../lib/subfolder.js';
 
 const $ = (id) => document.getElementById(id);
 const NOTE = {
+  preparing: ['AI は準備中です', '使えるようになるまでは、ここで選んでください。'],
   offline: ['AI につながりませんでした', '今回は自分で選んでください。'],
   many: ['フォルダが多いため、AI では選べません', '今回は自分で選んでください。'],
 };
@@ -15,7 +16,8 @@ async function load() {
   const open = picks.filter((p) => !p.busy);
   if (!open.length) {
     // 動かしている途中のものがあれば待つ（使えない名前だったときに、選び直せるように）
-    if (!picks.length) window.close();
+    // 閉じるのはバックグラウンド。前回の窓がブラウザの再起動で復元されただけなら、ここで閉じる
+    if (!picks.length && !cur) window.close();
     return;
   }
   const next = open.find((p) => p.id === cur?.id) || open[0];

@@ -3,6 +3,8 @@
 // 1 つのサイトに全教科の資料が集まる大学ポータルのような場所で、保存先の中の教科フォルダまで分ける。
 // 判定は中継サーバー（api/extension/subfolder.mjs）を通して AI「Jev」に頼む。API キーはサーバーだけにあり、ここには入れない。
 
+import { hostOf } from './domain.js';
+
 export const API = 'https://shimau.vercel.app/extension/api/subfolder';
 export const MAX_FOLDERS = 255; // Jev の選択肢の上限
 const RECENT = 5;
@@ -18,18 +20,22 @@ export function cleanUrl(url) {
   }
 }
 
-/** ダウンロードを始めたページに合うタブ。開いているタブを優先する */
-export function pageOf(tabs, referrer, active) {
-  const want = cleanUrl(referrer);
-  if (!want) return { title: active?.title || '', url: cleanUrl(active?.url) };
-  const host = new URL(want).host;
-  const same = (t) => cleanUrl(t?.url) === want;
-  const sameHost = (t) => {
-    const u = cleanUrl(t?.url);
-    return !!u && new URL(u).host === host;
-  };
-  const tab = [active].find(same) || tabs.find(same) || [active].find(sameHost);
-  return { title: tab?.title || '', url: want };
+/**
+ * AI に渡すページ。ダウンロードしたサイト（host）のページだとわかるときだけ返す（ほかのサイトのタイトルや URL を送らないため）。
+ * referrer があればそのページ、なければルールの判定に使ったタブ（active）
+ */
+export function pageOf({ referrer, tabs = [], active, host }) {
+  const on = (t) => !!host && hostOf(t?.url) === host;
+  if (!referrer) return on(active) ? { title: active.title || '', url: cleanUrl(active.url) } : { title: '', url: '' };
+  if (hostOf(referrer) !== host) return { title: '', url: '' };
+  const url = cleanUrl(referrer);
+  const noHash = (u) => String(u || '').split('#')[0];
+  const front = tabs.filter((t) => t.active);
+  const exact = (t) => noHash(t.url) === noHash(referrer);
+  // ? より後ろだけが違うページは別の授業かもしれないので使わない。
+  // オリジンだけの referrer（サイトの設定による）なら、前に出ている、そのサイトのタブ
+  const tab = front.find(exact) || tabs.find(exact) || (referrer === new URL(referrer).origin + '/' ? front.find(on) : null);
+  return { title: tab?.title || '', url };
 }
 
 /**
@@ -44,7 +50,7 @@ export async function classify({ filename, page, folders }, fetcher = fetch) {
     body: JSON.stringify({ filename, title: page?.title || '', url: page?.url || '', folders: folders.map((f) => f.normalize('NFC')) }),
     signal: AbortSignal.timeout(8000),
   });
-  if (!res.ok) throw new Error(`status ${res.status}`);
+  if (!res.ok) throw Object.assign(new Error(`status ${res.status}`), { preparing: res.status === 503 }); // 503：キーが未設定
   const { index, sure } = await res.json();
   const name = Number.isInteger(index) ? folders[index] : undefined;
   if (name === undefined) throw new Error('bad answer');

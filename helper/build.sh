@@ -68,7 +68,10 @@ echo "built $OUT/shimau-extension.zip"
 
 # ---- latest.json と署名 ----
 KEY=${SHIMAU_RELEASE_KEY:-$HOME/.config/shimau-release/ed25519.key}
-if [ -f "$KEY" ]; then
+if [ "$MACZIP" != shimau-helper-mac.zip ]; then
+  # Mac 用アプリが抜けた latest.json を配ると、Mac で更新できなくなる
+  echo "注意: Mac 用アプリが未署名のため latest.json を作っていません。rcodesign を用意して作り直してください" >&2
+elif [ -f "$KEY" ]; then
   go run ./tools/signrelease release "$KEY" "$OUT" "$VERSION" release-notes.txt
   # 鍵とヘルパーに埋め込んだ公開鍵が合っているか
   PUB=$(go run ./tools/signrelease pub "$KEY")

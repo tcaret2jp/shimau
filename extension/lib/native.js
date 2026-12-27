@@ -80,6 +80,7 @@ const REASONS = {
   NO_PATH: 'この PC 用の保存先パスが未設定です',
   NO_ACCESS: 'ヘルパーにフォルダを開く許可がありません',
   COPY_FAILED: 'コピーに失敗しました',
+  SRC_CHANGED: '別のファイルに変わっていたため、動かしませんでした',
   SUB_NOT_FOUND: '選んだフォルダが見つかりません',
   SUB_NOT_ALLOWED: 'このフォルダ名は使えません',
 };

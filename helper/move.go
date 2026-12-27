@@ -96,17 +96,20 @@ func (a *app) syncDestinations(paths []string) error {
 // move はダウンロードしたファイル src を保存先フォルダ destDir に移動し、最終的なパスを返す。
 // 同名ファイルがあれば「名前 (1).拡張子」のように連番にし、上書きはしない。
 func (a *app) move(src, destDir string) (string, error) {
-	return a.moveTo(src, destDir, "")
+	return a.moveTo(src, destDir, "", nil)
 }
 
 // moveTo は move と同じ。sub があれば、保存先のすぐ下のそのフォルダに入れる
-func (a *app) moveTo(src, destDir, sub string) (string, error) {
+func (a *app) moveTo(src, destDir, sub string, want *fileInfo) (string, error) {
 	c, err := a.loadConfig()
 	if err != nil {
 		return "", err
 	}
 	src, fi, err := a.checkSource(src, c)
 	if err != nil {
+		return "", err
+	}
+	if err := checkSame(src, fi, want); err != nil {
 		return "", err
 	}
 	dest, err := destFolder(c, destDir, sub)
@@ -457,6 +460,8 @@ type fileInfo struct {
 	MTime int64 `json:"mtime"` // ミリ秒
 	// OS に止められて調べられない（消えたのではない）。拡張機能は待ち続ける
 	Denied bool `json:"denied,omitempty"`
+	// ファイルの実体の番号（inode など）。番号が変わらないとわかっている形式のドライブだけ
+	ID string `json:"id,omitempty"`
 }
 
 // checkFiles は通常のファイルの大きさと更新時刻（接続待ちのファイルが、ダウンロードしたときのまま残っているか）。
@@ -466,7 +471,7 @@ func checkFiles(paths []string) map[string]*fileInfo {
 	for _, p := range paths {
 		fi, err := os.Lstat(expandHome(p))
 		if err == nil && fi.Mode().IsRegular() {
-			res[p] = &fileInfo{Size: fi.Size(), MTime: fi.ModTime().UnixMilli()}
+			res[p] = infoOf(expandHome(p), fi)
 		} else if accessErr(err, p) != nil {
 			res[p] = &fileInfo{Denied: true}
 		} else {

@@ -12,13 +12,24 @@ test('cleanUrl：? # ;jsessionid を送らない', () => {
   assert.equal(cleanUrl(undefined), '');
 });
 
-test('pageOf：ダウンロード元のページのタイトルだけを使う', () => {
-  const portal = { title: '線形代数', url: 'https://p.ac.jp/c?id=1' };
-  const other = { title: '秘密のメモ', url: 'https://memo.example/x' };
-  assert.deepEqual(pageOf([other, portal], 'https://p.ac.jp/c?id=1', other), { title: '線形代数', url: 'https://p.ac.jp/c' });
-  assert.deepEqual(pageOf([other], 'https://p.ac.jp/c', other), { title: '', url: 'https://p.ac.jp/c' }); // 別サイトのタイトルは送らない
-  assert.deepEqual(pageOf([portal], 'https://p.ac.jp/', portal), { title: '線形代数', url: 'https://p.ac.jp/' }); // オリジンだけの referrer
-  assert.deepEqual(pageOf([], '', portal), { title: '線形代数', url: 'https://p.ac.jp/c' });
+test('pageOf：ダウンロードしたサイトのページだけを使う', () => {
+  const host = 'p.ac.jp';
+  const portal = { title: '線形代数', url: 'https://p.ac.jp/c?id=1', active: true };
+  const other = { title: '秘密のメモ', url: 'https://memo.example/x', active: true };
+  const none = { title: '', url: '' };
+  assert.deepEqual(pageOf({ tabs: [other, portal], referrer: 'https://p.ac.jp/c?id=1', host }), { title: '線形代数', url: 'https://p.ac.jp/c' });
+  assert.deepEqual(pageOf({ tabs: [other], referrer: 'https://p.ac.jp/c', host }), { title: '', url: 'https://p.ac.jp/c' });
+  assert.deepEqual(pageOf({ tabs: [portal], referrer: 'https://p.ac.jp/', host }), { title: '線形代数', url: 'https://p.ac.jp/' }); // オリジンだけの referrer
+  const c2 = { title: '物理学', url: 'https://p.ac.jp/c?id=2', active: true };
+  const c1 = { ...portal, active: false };
+  assert.equal(pageOf({ tabs: [c2, c1], referrer: 'https://p.ac.jp/c?id=1', host }).title, '線形代数'); // ? まで同じページを選ぶ
+  assert.equal(pageOf({ tabs: [c2, c1], referrer: 'https://p.ac.jp/c?id=3', host }).title, ''); // どちらかわからない
+  assert.equal(pageOf({ tabs: [c2], referrer: 'https://p.ac.jp/c?id=1', host }).title, ''); // 元のタブは閉じられた
+  assert.equal(pageOf({ tabs: [{ ...c2, url: 'https://p.ac.jp/?id=2' }], referrer: 'https://p.ac.jp/?id=1', host }).title, '');
+  assert.equal(pageOf({ tabs: [c2], referrer: 'https://p.ac.jp/other', host }).title, ''); // 同じサイトの別のページ
+  assert.deepEqual(pageOf({ active: portal, host }), { title: '線形代数', url: 'https://p.ac.jp/c' });
+  assert.deepEqual(pageOf({ active: other, host }), none); // 判定したサイトと違うタブ
+  assert.deepEqual(pageOf({ host }), none);
 });
 
 test('classify：自信あり・なし・失敗', async () => {
@@ -27,7 +38,8 @@ test('classify：自信あり・なし・失敗', async () => {
   const q = { filename: 'a.pdf', page: { title: 't', url: 'u' }, folders };
   assert.deepEqual(await classify(q, reply({ index: 1, sure: true })), { sub: '線形代数' });
   assert.deepEqual(await classify(q, reply({ index: 0, sure: false })), { suggest: '物理学' });
-  await assert.rejects(classify(q, reply({}, false)));
+  await assert.rejects(classify(q, reply({}, false)), (e) => !e.preparing);
+  await assert.rejects(classify(q, async () => ({ ok: false, status: 503 })), (e) => e.preparing);
   await assert.rejects(classify(q, reply({ index: 9, sure: true })));
 });
 
