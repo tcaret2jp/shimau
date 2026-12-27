@@ -7,8 +7,9 @@ Brave（Mac / Windows）で、登録したドメインのダウンロードだ�
 ## 現状（2026-12-27）
 - 要件定義：完了・承認済み → [docs/requirements.md](docs/requirements.md)
 - デザインモック：OK 済み → [docs/mockup.html](docs/mockup.html)
-- 実装：拡張機能・ヘルパーまで完了（v0.4.3）
-  - v0.4.3（2026-12-27）：寄付をお願いする理由（AI の利用料・サーバーの維持）を明記。**AI が動き始めたら「準備中の」を外す**（`extension/options/options.html` の `#donate`）
+- 実装：拡張機能・ヘルパーまで完了（v0.4.4）
+  - v0.4.4（2026-12-27）：設定画面の左メニューに「shimauに寄付」（ポップアップ。「AI」の寄付欄から移動）と「お問い合わせ」（Google フォーム。種類と動作環境は入力済み）を追加。モック → [docs/mockup-v7-donate-contact.html](docs/mockup-v7-donate-contact.html)。フォームを作るスクリプトは `contact-form/`（clasp）
+  - v0.4.3（2026-12-27）：寄付をお願いする理由（AI の利用料・サーバーの維持）を明記。**AI が動き始めたら「準備中の」を外す**（`extension/options/options.js` の `donate-btn`）
   - v0.4.2（2026-12-27）：設定画面の「AI」に「shimau を応援する」（寄付、Buy Me a Coffee）を表示。機能は寄付の有無で変わらない
   - v0.4.1（2026-12-27）：**Mac で設定画面の「今すぐ更新」が動かなかった問題の修正**
     - 原因 1：Brave から起動されたヘルパーが書いたファイルには隔離属性が付き、新しいヘルパーの試し起動が macOS に止められていた（「ファイルが壊れている」と表示）→ 署名と SHA-256 を確かめたあと、起動する前に外す

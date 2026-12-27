@@ -3,14 +3,15 @@ import { load, updateRules, updateDests, clearHistory, newId, currentOs } from '
 import { call, session, reasonText } from '../lib/native.js';
 import { buildExport, parseImport, previewMerge, mergeImport } from '../lib/backup.js';
 import { detectKind, KIND_LABEL } from '../lib/kinds.js';
-import { svg, esc, chip, fav, paintIcons, fmtTime, relTime, destKind, isOn, setToggle } from '../ui/parts.js';
+import { svg, HEART, esc, chip, fav, paintIcons, fmtTime, relTime, destKind, isOn, setToggle } from '../ui/parts.js';
 import { API as AI_API } from '../lib/subfolder.js';
+import { contactUrl, envText } from '../lib/contact.js';
 import { WAIT_TEXT } from '../lib/waiting.js';
 import { getUpdate, patchUpdate, availableVersion, requestUpdate, extVersion } from '../lib/update.js';
 
 const $ = (id) => document.getElementById(id);
 const OS_NAME = { mac: 'Mac', win: 'Windows' };
-let S, os, other, helper = { connected: false }, access = null, hfilter = 'all';
+let S, os, other, helper = { connected: false, pending: true }, access = null, hfilter = 'all';
 let U = {}, updating = false, checking = false; // アップデートの状態
 let modalGen = 0; // 開いているダイアログの世代（閉じた後に届いた結果を捨てるため）
 let accessSeq = 0; // 保存先の確認の世代（古い結果で上書きしないため）
@@ -218,11 +219,63 @@ $('uauto').onclick = async () => {
   renderUpdate();
   toast(U.auto ? '新しい版が出たら自動で更新します' : '新しい版が出たら、お知らせしてから更新します');
 };
-/* ---------- AI ---------- */
-// 寄付の受付先（空にすると欄を出さない）
+/* ---------- 寄付・お問い合わせ（左メニューの下） ---------- */
+// 寄付の受付先（空にするとボタンを出さない）
 const DONATE_URL = 'https://buymeacoffee.com/tcaret2';
-$('donate').hidden = !DONATE_URL;
-$('donate-open').onclick = () => chrome.tabs.create({ url: DONATE_URL });
+document.querySelector('[data-heart]').innerHTML = HEART;
+$('donate-btn').hidden = !DONATE_URL;
+$('donate-btn').onclick = () => {
+  openModal(`<div class="dhead">${HEART}<h3 id="mtitle">shimauに寄付</h3><button class="iconbtn" data-close aria-label="閉じる">${svg('x')}</button></div>
+    <p>shimau は、AI 機能も含めて、すべての機能を無料で公開しています。</p>
+    <p>準備中の AI 機能の利用料や、サーバーの維持など、続けていくための費用は開発者が負担します。これからも無料で提供し続けられるように、寄付で応援してもらえるとうれしいです。</p>
+    <p class="keep">寄付をしなくても、使える機能は同じです。支払いは Buy Me a Coffee のページで行います。</p>
+    <div class="foot"><button class="btn ghost" data-close>閉じる</button><button class="btn primary" id="donate-open">${svg('open')}寄付のページを開く</button></div>`);
+  $('donate-open').onclick = () => {
+    closeModal();
+    chrome.tabs.create({ url: DONATE_URL });
+  };
+};
+
+// 左メニューは狭い幅で横スクロールになるので、メニューは外に置いてボタンの位置に合わせる
+function placeContact() {
+  const m = $('contact-menu');
+  if (m.hidden) return;
+  const b = $('contact-btn').getBoundingClientRect();
+  m.style.left = `${Math.max(12, Math.min(b.left, innerWidth - m.offsetWidth - 12))}px`;
+  const above = b.top - m.offsetHeight - 6;
+  m.style.top = `${above >= 8 ? above : b.bottom + 6}px`;
+}
+function toggleContact(open, focusBtn = false) {
+  $('contact-menu').hidden = !open;
+  $('contact-btn').setAttribute('aria-expanded', String(open));
+  if (open) {
+    placeContact();
+    $('contact-menu').querySelector('button').focus();
+  } else if (focusBtn) $('contact-btn').focus();
+}
+$('contact-btn').onclick = () => toggleContact($('contact-menu').hidden);
+$('contact-menu').onclick = (e) => {
+  const b = e.target.closest('[data-contact]');
+  if (!b) return;
+  toggleContact(false, true);
+  const env = envText({ extension: extVersion(), helper, os: OS_NAME[os] || '不明', userAgent: navigator.userAgent });
+  chrome.tabs.create({ url: contactUrl(b.dataset.contact, env) });
+};
+$('contact-menu').onkeydown = (e) => {
+  if (e.key === 'Escape') toggleContact(false, true);
+  else if (e.key === 'Tab') toggleContact(false, true);
+  else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    const l = [...$('contact-menu').querySelectorAll('button')];
+    l[(l.indexOf(document.activeElement) + (e.key === 'ArrowDown' ? 1 : -1) + l.length) % l.length].focus();
+  }
+};
+document.addEventListener('click', (e) => {
+  if (!$('contact-menu').hidden && !e.target.closest('#contact-menu,#contact-btn')) toggleContact(false);
+});
+window.addEventListener('resize', placeContact);
+
+/* ---------- AI ---------- */
 $('ai-test').onclick = async () => {
   $('ai-test').disabled = true;
   $('ai-state').className = 'pill';

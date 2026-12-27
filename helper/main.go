@@ -18,7 +18,7 @@ import (
 	"strings"
 )
 
-const version = "0.4.3"
+const version = "0.4.4"
 
 // 受け取るメッセージの上限（Chrome → ホストは最大 64MiB だが、ここでは十分小さくてよい）
 const maxMessage = 1 << 20

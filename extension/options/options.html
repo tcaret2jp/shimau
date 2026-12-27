@@ -17,6 +17,10 @@
     <a class="nav" href="#ai"><span data-icon="spark"></span>AI</a>
     <a class="nav" href="#backup"><span data-icon="box"></span>バックアップ</a>
     <a class="nav" href="#helper"><span data-icon="plug"></span>ヘルパー<span class="badge w" id="n-update"></span></a>
+    <div class="support">
+      <button class="nav" id="donate-btn" aria-haspopup="dialog"><span data-heart></span>shimauに寄付</button>
+      <button class="nav" id="contact-btn" aria-haspopup="menu" aria-expanded="false"><span data-icon="mail"></span>お問い合わせ</button>
+    </div>
     <div class="foot"><span class="dot" data-hdot></span><span data-htext>確認中…</span></div>
   </nav>
 
@@ -65,11 +69,6 @@
           <div class="inline"><button class="btn ghost" id="ai-test"><span data-icon="refresh"></span>接続を試す</button><span id="ai-state" role="status"></span></div>
           <div class="setrow"><div class="t"><div>送るもの</div><div>ファイル名、ダウンロードしたページのタイトルと URL（? 以降は除く）、保存先の中のフォルダ名。shimau のサーバーを通して、判定用の AI「Jev」（TypeSafe AI）に送ります。</div></div></div>
           <div class="setrow"><div class="t"><div>送らないもの</div><div>ファイルの中身、保存先の場所、ON にしていないルールのダウンロード。</div></div></div></div>
-        <div class="card panel" id="donate" hidden><h2>shimau を応援する</h2>
-          <p>shimau は、AI 機能も含めて、すべての機能を無料で公開しています。</p>
-          <p>準備中の AI 機能の利用料や、サーバーの維持など、続けていくための費用は開発者が負担します。これからも無料で提供し続けられるように、寄付で応援してもらえるとうれしいです。</p>
-          <p>寄付をしなくても、使える機能は同じです。</p>
-          <button class="btn primary" id="donate-open"><span data-icon="open"></span>寄付のページを開く</button></div>
       </div>
     </section>
 
@@ -111,6 +110,12 @@
       </div>
     </section>
   </main>
+</div>
+
+<div class="menu" id="contact-menu" role="menu" aria-label="お問い合わせ" hidden>
+  <button role="menuitem" data-contact="bug"><span data-icon="bug"></span><span><b>不具合を報告する</b><small>バージョンと OS は自動で入ります</small></span></button>
+  <button role="menuitem" data-contact="idea"><span data-icon="bulb"></span><span><b>機能を要望する</b><small>ほしい機能や、使いにくいところ</small></span></button>
+  <button role="menuitem" data-contact="help"><span data-icon="help"></span><span><b>使い方を質問する</b><small>設定や操作で困ったとき</small></span></button>
 </div>
 
 <div class="toast" id="toast" role="status"><span id="toast-msg"></span><button id="toast-btn" hidden></button></div>

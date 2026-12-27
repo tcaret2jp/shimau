@@ -2,6 +2,10 @@
 import { detectKind } from '../lib/kinds.js';
 
 const I = {
+  mail: '<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M4 7.5l8 6 8-6"/>',
+  bug: '<rect x="7" y="8" width="10" height="12" rx="5"/><path d="M9 8a3 3 0 0 1 6 0M3 13h4M17 13h4M4.5 7L7 9.5M19.5 7L17 9.5M4.5 20L7.5 17.5M19.5 20l-3-2.5M12 12v8"/>',
+  bulb: '<path d="M9 18h6M10 21h4M8.5 15a6 6 0 1 1 7 0c-.6.5-.8 1.2-.8 2H9.3c0-.8-.2-1.5-.8-2z"/>',
+  help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .8-1 1.7M12 16.5h.01"/>',
   route: '<path d="M4 12h6l4-6h6M14 18h6M10 12l4 6"/><path d="M17 3l3 3-3 3M17 15l3 3-3 3"/>',
   drive: '<path d="M8 3h8l6 10-4 7H6l-4-7z"/><path d="M8 3l6 10h8M2 13h12l-4 7"/>',
   dropbox: '<path d="M7 3l5 3.2-5 3.3L2 6.2zM17 3l5 3.2-5 3.3-5-3.3zM2 12.8l5-3.3 5 3.3-5 3.2zM17 9.5l5 3.3-5 3.2-5-3.2zM7 17.3l5-3.2 5 3.2-5 3.3z"/>',
@@ -32,6 +36,9 @@ const I = {
 
 export const svg = (n) =>
   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${I[n] || ''}</svg>`;
+
+/** 手書き風の赤いハート（寄付） */
+export const HEART = `<svg class="heart" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path class="hf" d="M13.2 20.6C9.5 18 5.2 14.5 4.7 10.1 4.3 7 6 5.2 8.3 5.3c2 .1 3.5 1.5 4.5 3.4 1-2.3 2.9-3.8 5-3.5 2.7.3 4.1 2.6 3.6 5.3-.7 4-4.6 7.2-8.2 10.1z"/><path class="hl" d="M12.6 9.2C11.3 5.9 9.2 3.7 6.3 4 3.3 4.4 1.9 7.3 2.7 10.4c1.1 4.3 5.3 7.2 9.7 10.9M11.3 21.5c3.3-3.7 8.4-6.7 9.7-11.3.9-3.3-.9-6.3-3.9-6.4-2.5-.1-4.5 1.7-5.6 4.7"/><path class="hw" d="M6.6 10c0-1.3.6-2.1 1.7-2.5"/></svg>`;
 
 /** data-icon="名前" の要素にアイコンを入れる */
 export function paintIcons(root = document) {
