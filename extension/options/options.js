@@ -219,8 +219,8 @@ $('uauto').onclick = async () => {
   toast(U.auto ? '新しい版が出たら自動で更新します' : '新しい版が出たら、お知らせしてから更新します');
 };
 /* ---------- AI ---------- */
-// 寄付の受付先。決まったらここに URL を入れる（空の間は欄を出さない）
-const DONATE_URL = '';
+// 寄付の受付先（空にすると欄を出さない）
+const DONATE_URL = 'https://buymeacoffee.com/tcaret2';
 $('donate').hidden = !DONATE_URL;
 $('donate-open').onclick = () => chrome.tabs.create({ url: DONATE_URL });
 $('ai-test').onclick = async () => {
