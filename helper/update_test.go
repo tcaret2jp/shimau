@@ -156,7 +156,7 @@ func TestCmpVersion(t *testing.T) {
 
 func TestCheckUpdate(t *testing.T) {
 	newFakeRelease(t, "0.99.0", newExtZip(t, "0.99.0"))
-	out, err := (&app{}).checkUpdate()
+	out, err := (&app{}).checkUpdate("")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,14 +169,14 @@ func TestCheckUpdate(t *testing.T) {
 func TestCheckUpdateBadSignature(t *testing.T) {
 	f := newFakeRelease(t, "0.99.0", newExtZip(t, "0.99.0"))
 	f.tamper = true
-	if _, err := (&app{}).checkUpdate(); code(err) != "BAD_SIGNATURE" {
+	if _, err := (&app{}).checkUpdate(""); code(err) != "BAD_SIGNATURE" {
 		t.Fatalf("err = %v", err)
 	}
 	// 別の鍵で署名したもの
 	f.tamper = false
 	_, other, _ := ed25519.GenerateKey(rand.Reader)
 	f.sig = []byte(base64.StdEncoding.EncodeToString(ed25519.Sign(other, f.latest)))
-	if _, err := (&app{}).checkUpdate(); code(err) != "BAD_SIGNATURE" {
+	if _, err := (&app{}).checkUpdate(""); code(err) != "BAD_SIGNATURE" {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -185,7 +185,7 @@ func TestCheckUpdateNetwork(t *testing.T) {
 	old := releaseBase
 	releaseBase = func() string { return "http://127.0.0.1:1" }
 	t.Cleanup(func() { releaseBase = old })
-	if _, err := (&app{}).checkUpdate(); code(err) != "NETWORK" {
+	if _, err := (&app{}).checkUpdate(""); code(err) != "NETWORK" {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -390,4 +390,76 @@ func TestWriteExtensionRollback(t *testing.T) {
 			t.Fatalf("一時ファイルが残っている: %s", e.Name())
 		}
 	}
+}
+
+func TestRememberExtension(t *testing.T) {
+	key := realKey(t)
+	if extensionID(key) != extID {
+		t.Fatalf("ID = %s", extensionID(key))
+	}
+	a := &app{cfgPath: filepath.Join(t.TempDir(), "config.json")}
+	fakeBrave(t) // Brave の設定からは調べられない
+	if a.knowsExtension("0.3.0") {
+		t.Fatal("まだ知らないはず")
+	}
+	other := extDir(t, "0.3.0", testKey)
+	if err := a.rememberExtension(other, "0.3.0"); code(err) != "NOT_EXTENSION" {
+		t.Fatalf("別の拡張機能を覚えた: %v", err)
+	}
+	if err := a.rememberExtension(t.TempDir(), "0.3.0"); code(err) != "NOT_EXTENSION" {
+		t.Fatalf("関係のないフォルダを覚えた: %v", err)
+	}
+	d := extDir(t, "0.3.0", key)
+	if err := a.rememberExtension(d, "0.3.0"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.syncDestinations([]string{t.TempDir()}); err != nil { // 保存先を変えても忘れない
+		t.Fatal(err)
+	}
+	old := extDir(t, "0.2.0", key)
+	if err := a.rememberExtension(old, "0.3.0"); code(err) != "OTHER_COPY" {
+		t.Fatalf("使っていない古い写しを覚えた: %v", err)
+	}
+	if !a.knowsExtension("0.3.0") || a.knowsExtension("0.2.0") {
+		t.Fatal("動いている版のフォルダだけを知っているはず")
+	}
+	newFakeRelease(t, "0.99.0", makeZip(t, map[string]string{"manifest.json": manifest("0.99.0", key), "background.js": "new"}))
+	out, err := a.applyUpdate("0.3.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := out["extension"].(map[string]any)["status"]; s != "updated" || read(t, filepath.Join(d, "background.js")) != "new" {
+		t.Fatalf("status = %v", s)
+	}
+	// 書き込んだあと読み込み直す前に失敗しても、選び直さずに続けられる
+	if !a.knowsExtension("0.3.0") {
+		t.Fatal("書き込んだ版を忘れた")
+	}
+	// 読み込み直せたあとは、その版が動いているときだけ
+	if _, err := a.checkUpdate("0.99.0"); err != nil {
+		t.Fatal(err)
+	}
+	if a.knowsExtension("0.3.0") || !a.knowsExtension("0.99.0") {
+		t.Fatal("更新が終わったあとも、書き込みの記録が残っている")
+	}
+	// Brave の設定からわかるときは、覚えたほうには書き込まない
+	b := extDir(t, "0.3.0", key)
+	fakeBrave(t, b)
+	write(t, filepath.Join(d, "manifest.json"), manifest("0.3.0", key))
+	write(t, filepath.Join(d, "background.js"), "old")
+	if _, err := a.applyUpdate("0.3.0"); err != nil {
+		t.Fatal(err)
+	}
+	if read(t, filepath.Join(b, "background.js")) != "new" || read(t, filepath.Join(d, "background.js")) != "old" {
+		t.Fatal("使っていない写しを書き換えた")
+	}
+}
+
+func realKey(t *testing.T) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("..", "extension", "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return manifestKey(b)
 }

@@ -132,6 +132,7 @@ func accessTargets() []string {
 		if c, err := a.loadConfig(); err == nil {
 			dirs = append(dirs, c.ExtraDownloadDirs...)
 			dirs = append(dirs, c.Destinations...)
+			dirs = append(dirs, c.ExtensionDir)
 		}
 	}
 	var out []string
@@ -411,6 +412,9 @@ func replaceInstalledHelper(zipBytes []byte, want string) error {
 		return errc("BAD_FILE", "ヘルパーの zip を展開できませんでした: %v %s", err, strings.TrimSpace(string(out)))
 	}
 	newApp := filepath.Join(x, bundleName)
+	// Brave から起動されたヘルパーが書いたファイルには「隔離」属性が付き、そのままでは試しに起動するところで macOS に止められる。
+	// 中身は署名（Ed25519）と SHA-256 で確かめてあるので、起動する前に外す
+	_ = exec.Command("xattr", "-dr", "com.apple.quarantine", newApp).Run()
 	if got := exeVersion(filepath.Join(newApp, "Contents", "MacOS", in.exeName)); got != want {
 		return errc("BAD_FILE", "新しいヘルパーが起動しませんでした（%q）", got)
 	}

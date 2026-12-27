@@ -79,6 +79,10 @@ export function updateErrorText(code, fallback) {
       NETWORK: 'ネットにつながっていないか、GitHub に接続できません',
       BAD_SIGNATURE: 'ダウンロードしたファイルの署名が正しくないため、更新をやめました',
       BAD_FILE: 'ダウンロードしたファイルが壊れているため、更新をやめました',
+      NEED_FOLDER: '拡張機能のフォルダを一度だけ選んでもらう必要があります。設定画面の「今すぐ更新」を押してください',
+      NOT_EXTENSION: 'shimau の拡張機能ではないフォルダです。Brave に読み込ませたフォルダを選んでください',
+      OTHER_COPY: '今使っている拡張機能とは別の版のフォルダです。Brave に読み込ませたフォルダを選んでください',
+      EXT_NO_ACCESS: 'Mac の確認で「許可」を押してから、もう一度「今すぐ更新」を押してください',
       BUSY: 'ダウンロードの処理中か、ほかの更新が進行中のため、更新をあとにしました',
     }[code] ||
     fallback ||

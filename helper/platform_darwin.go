@@ -9,9 +9,9 @@ import (
 )
 
 const pickScript = `on run argv
-	set msg to "shimau：保存先のフォルダを選んでください"
-	if (count of argv) > 0 then
-		set p to choose folder with prompt msg default location (POSIX file (item 1 of argv))
+	set msg to item 1 of argv
+	if (count of argv) > 1 then
+		set p to choose folder with prompt msg default location (POSIX file (item 2 of argv))
 	else
 		set p to choose folder with prompt msg
 	end if
@@ -19,8 +19,8 @@ const pickScript = `on run argv
 end run`
 
 // pickFolder は Finder のフォルダ選択ダイアログを出す。キャンセルなら空文字。
-func pickFolder(start string) (string, error) {
-	args := []string{"-e", pickScript}
+func pickFolder(start, msg string) (string, error) {
+	args := []string{"-e", pickScript, msg}
 	if fi, err := os.Stat(start); err == nil && fi.IsDir() {
 		args = append(args, start)
 	}

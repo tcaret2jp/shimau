@@ -632,7 +632,7 @@ async function checkUpdate({ manual = false } = {}) {
   try {
     info = await session(async (send) => {
       const p = await send('ping');
-      const u = await send('checkUpdate');
+      const u = await send('checkUpdate', { extVersion: extVersion() });
       // 更新できないヘルパー（配布されていない OS）は、版の比較に入れない
       return { helperVersion: u.helperUpdatable ? p.version : undefined, latest: u.latest };
     });
@@ -702,15 +702,31 @@ async function waitIdle(limitMs = 10 * 60 * 1000) {
   return true;
 }
 
+// 拡張機能のフォルダがわかっているか。わからなければ選んでもらう（ヘルパーが覚えるので、はじめの 1 回だけ）。
+// 選ぶのをやめたら false
+async function knowFolder(auto) {
+  try {
+    const { found } = await session((send) => send('findExtension', { extVersion: extVersion() }));
+    if (found) return true;
+  } catch (e) {
+    if (e.code === 'BAD_REQUEST') return true; // 古いヘルパー：そのまま更新してみる
+    throw e;
+  }
+  if (auto) throw Object.assign(new Error(''), { code: 'NEED_FOLDER' }); // 使っている途中に、急に選ぶ画面を出さない
+  return !!(await session((send) => send('pickExtension', { extVersion: extVersion() }))).path;
+}
+
 async function doApply({ auto = false } = {}) {
   await chrome.storage.session.set({ updating: true });
   try {
     // 処理中のまま読み込み直すと、移動や振り分けが途中で切れる。そのときは今回の更新をやめる
     if (!(await waitIdle())) throw Object.assign(new Error('ダウンロードの処理中のため、更新をあとにしました'), { code: 'BUSY' });
+    if (!(await knowFolder(auto))) return { ok: false, message: '更新をやめました' };
     const r = await session((send) => send('applyUpdate', { extVersion: extVersion() }));
     const u = await getUpdate();
     const done = { version: r.version, time: Date.now(), url: u.latest?.url, ext: r.extension?.status, helper: r.helper?.status };
-    if (r.extension?.status === 'updated') {
+    // current：ファイルはもう新しいのに、まだ読み込み直していない
+    if (r.extension?.status === 'updated' || (r.extension?.status === 'current' && needsUpdate(r.version, extVersion()))) {
       // 読み込み直したあと（onInstalled）に「更新しました」を出す
       await patchUpdate({ done: { ...done, notice: true }, error: undefined, dismissed: undefined, helperVersion: helperAfter(r, u) });
       // 置き換えている間に始まったダウンロードの振り分けが終わってから（ファイルはもう新しい版なので、やめずに待つ）
@@ -732,7 +748,7 @@ async function doApply({ auto = false } = {}) {
     await patchUpdate({ error: { message, time: Date.now() } });
     await notify({
       title: '更新できませんでした',
-      message: auto ? `${message}。明日もう一度確認します` : message,
+      message: auto && e.code !== 'NEED_FOLDER' ? `${message}。明日もう一度確認します` : message,
       action: { retry: true },
       buttons: ['もう一度'],
     });
@@ -760,6 +776,8 @@ async function noticeUpdated() {
   if (!u.done?.notice) return;
   await patchUpdate({ done: { ...u.done, notice: false } });
   if (u.done.version !== extVersion()) return;
+  // 新しい版で動き始めたことをヘルパーに伝える（途中で失敗したときのための記録を消す）
+  await session((send) => send('findExtension', { extVersion: extVersion() })).catch(() => {});
   await notify({
     title: `v${u.done.version} に更新しました`,
     message: 'クリックで変更点を開きます',
@@ -893,9 +911,10 @@ chrome.runtime.onStartup.addListener(() => {
   onBoot();
 });
 chrome.runtime.onInstalled.addListener(({ reason }) => {
-  syncThenCheckAccess();
+  // ヘルパーの設定ファイルへの書き込みが重ならないように、同期が終わってから
+  const synced = syncThenCheckAccess();
   onBoot();
-  if (reason === chrome.runtime.OnInstalledReason.UPDATE) noticeUpdated();
+  if (reason === chrome.runtime.OnInstalledReason.UPDATE) synced.then(noticeUpdated);
   // 初めて入れたときだけ、はじめての設定を開く（更新時は開かない）
   if (reason === chrome.runtime.OnInstalledReason.INSTALL) {
     chrome.tabs.create({ url: chrome.runtime.getURL('welcome/welcome.html') });

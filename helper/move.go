@@ -24,6 +24,12 @@ type config struct {
 	Destinations []string `json:"destinations"`
 	// Brave のダウンロード先を ~/Downloads 以外にしている場合に、手で追加するフォルダ
 	ExtraDownloadDirs []string `json:"extraDownloadDirs"`
+	// 拡張機能のフォルダ（更新で置き換える場所）。Brave の設定から調べられないとき（Mac では読み取りを止められる）に、一度だけ選んでもらう
+	ExtensionDir string `json:"extensionDir,omitempty"`
+	// そのフォルダに最後に書き込んだ版（書き込んだあと、読み込み直す前に失敗したときの見分け用）
+	ExtensionWrote string `json:"extensionWrote,omitempty"`
+	// 書き込んだときに動いていた版。読み込み直せたら（動いている版が変わったら）、上の記録は使わない
+	ExtensionFrom string `json:"extensionFrom,omitempty"`
 }
 
 func newApp() (*app, error) {

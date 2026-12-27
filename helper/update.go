@@ -193,7 +193,8 @@ func helperKey() string {
 	return ""
 }
 
-func (a *app) checkUpdate() (map[string]any, error) {
+func (a *app) checkUpdate(extVersion string) (map[string]any, error) {
+	a.forgetWrote(extVersion)
 	r, err := fetchRelease()
 	if err != nil {
 		return nil, err
@@ -234,11 +235,12 @@ func (a *app) applyUpdate(extVersion string) (map[string]any, error) {
 
 	var paths []string
 	if extZip != nil {
-		extStatus, paths, err = updateExtension(extZip)
+		extStatus, paths, err = updateExtension(extZip, a.rememberedExtension()...)
 		if err != nil {
 			log.Printf("applyUpdate: extension: %v", err)
 			extStatus = "error"
 		}
+		a.noteWrote(paths, r.Version, extVersion)
 	}
 	newHelper := version
 	if helperBin != nil {
@@ -354,7 +356,7 @@ func isDevDir(dir string) bool {
 // updateExtension は読み込まれている拡張機能のフォルダを、zip の中身で上書きする。
 // 状態：updated（1 つ以上上書きした）／dev（開発用のフォルダだけ）／notFound（見つからない）
 // 古い版にしかないファイルは消さない（ユーザーのフォルダの中身を消す危険を避けるため。残っていても動作に影響しない）
-func updateExtension(zipBytes []byte) (string, []string, error) {
+func updateExtension(zipBytes []byte, extra ...string) (string, []string, error) {
 	files, err := readExtensionZip(zipBytes)
 	if err != nil {
 		return "", nil, err
@@ -364,6 +366,9 @@ func updateExtension(zipBytes []byte) (string, []string, error) {
 		return "", nil, errc("BAD_FILE", "新しい manifest.json に key か version がありません")
 	}
 	dirs := findExtensionDirs(extID)
+	if len(dirs) == 0 {
+		dirs = extra // Brave の設定からわかるときは使わない（もう読み込んでいない古い写しかもしれない）
+	}
 	status := "notFound"
 	var updated []string
 	var firstErr error
@@ -510,6 +515,133 @@ func defaultBrowserRoots() []string {
 		add(cfg, "chromium", "google-chrome")
 	}
 	return roots
+}
+
+const (
+	pickDestMsg = "shimau：保存先のフォルダを選んでください"
+	pickExtMsg  = "shimau：Brave に読み込ませた、拡張機能のフォルダを選んでください（次からは選びません）"
+)
+
+// rememberedExtension は、前に選んでもらった拡張機能のフォルダ
+func (a *app) rememberedExtension() []string {
+	if a.cfgPath == "" {
+		return nil
+	}
+	c, err := a.loadConfig()
+	if err != nil || c.ExtensionDir == "" {
+		return nil
+	}
+	return []string{c.ExtensionDir}
+}
+
+// knowsExtension は、今動いている版（ver）の拡張機能のフォルダがわかっているか。
+// 覚えたフォルダの版が違うのは、使っていない古い写しかもしれないので、わかっていないことにする
+func (a *app) knowsExtension(ver string) bool {
+	a.forgetWrote(ver)
+	if len(findExtensionDirs(extID)) > 0 {
+		return true
+	}
+	for _, d := range a.rememberedExtension() {
+		b, err := os.ReadFile(filepath.Join(d, "manifest.json"))
+		if err == nil && a.isRunningCopy(d, b, ver) {
+			return true
+		}
+	}
+	return false
+}
+
+// isRunningCopy は、フォルダ d（manifest.json の中身が b）が今動いている拡張機能のものか。
+// 前の更新で書き込んだあと、読み込み直す前に失敗していれば、書き込んだ版になっている
+func (a *app) isRunningCopy(d string, b []byte, ver string) bool {
+	key, v := manifestInfo(b)
+	if extensionID(key) != extID {
+		return false
+	}
+	c, err := a.loadConfig()
+	return v == ver || err == nil && c.ExtensionDir == d && v != "" && c.ExtensionWrote == v && c.ExtensionFrom == ver
+}
+
+// forgetWrote は、書き込んだ版で動き始めていたら（読み込み直せた）、書き込みの記録を消す
+func (a *app) forgetWrote(running string) {
+	if a.cfgPath == "" || running == "" {
+		return
+	}
+	c, err := a.loadConfig()
+	if err != nil || c.ExtensionWrote == "" || c.ExtensionFrom == running {
+		return
+	}
+	c.ExtensionWrote, c.ExtensionFrom = "", ""
+	if err := a.saveConfig(c); err != nil {
+		log.Printf("forgetWrote: %v", err)
+	}
+}
+
+// noteWrote は、覚えているフォルダに書き込んだ版を残す
+func (a *app) noteWrote(paths []string, ver, from string) {
+	if a.cfgPath == "" || len(paths) == 0 {
+		return
+	}
+	c, err := a.loadConfig()
+	if err != nil || c.ExtensionDir != paths[0] {
+		return
+	}
+	c.ExtensionWrote, c.ExtensionFrom = ver, from
+	if err := a.saveConfig(c); err != nil {
+		log.Printf("noteWrote: %v", err)
+	}
+}
+
+// extensionID は manifest.json の key から決まる拡張機能の ID
+func extensionID(key string) string {
+	der, err := base64.StdEncoding.DecodeString(key)
+	if err != nil || key == "" {
+		return ""
+	}
+	sum := sha256.Sum256(der)
+	id := make([]byte, 0, 32)
+	for _, b := range sum[:16] {
+		id = append(id, 'a'+b>>4, 'a'+b&15)
+	}
+	return string(id)
+}
+
+// pickExtension は拡張機能のフォルダを選んでもらって覚える。キャンセルなら空文字
+func (a *app) pickExtension(ver string) (string, error) {
+	home, _ := os.UserHomeDir()
+	p, err := pickFolder(home, pickExtMsg)
+	if err != nil || p == "" {
+		return "", err
+	}
+	return p, a.rememberExtension(p, ver)
+}
+
+func (a *app) rememberExtension(p, ver string) error {
+	b, rerr := os.ReadFile(filepath.Join(p, "manifest.json"))
+	denied := errors.Is(rerr, os.ErrPermission)
+	if key, _ := manifestInfo(b); !denied && extensionID(key) != extID {
+		return errc("NOT_EXTENSION", "shimau の拡張機能ではないフォルダです: %s", p)
+	}
+	if !denied && !a.isRunningCopy(p, b, ver) {
+		return errc("OTHER_COPY", "今使っている版（%s）とは別の写しです: %s", ver, p)
+	}
+	c, err := a.loadConfig()
+	if err != nil {
+		return err
+	}
+	if c.ExtensionDir != p {
+		c.ExtensionDir, c.ExtensionWrote, c.ExtensionFrom = p, "", ""
+	}
+	if err := a.saveConfig(c); err != nil {
+		return err
+	}
+	if denied {
+		// 覚えたフォルダも許可の確認の対象になる（accessTargets）。中身は、更新するときに確かめる
+		if err := requestAccess(); err != nil {
+			log.Printf("rememberExtension: %v", err)
+		}
+		return errc("EXT_NO_ACCESS", "拡張機能のフォルダを開く許可が必要です")
+	}
+	return nil
 }
 
 // findExtensionDirs は Brave のプロフィールの設定から、拡張機能 id の読み込み元フォルダ（パッケージ化されていないもの）を探す

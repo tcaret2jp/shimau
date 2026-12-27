@@ -11,8 +11,8 @@ import (
 	"strings"
 )
 
-func pickFolder(start string) (string, error) {
-	args := []string{"--file-selection", "--directory", "--title=shimau：保存先のフォルダを選んでください"}
+func pickFolder(start, msg string) (string, error) {
+	args := []string{"--file-selection", "--directory", "--title=" + msg}
 	if start != "" {
 		args = append(args, "--filename="+start+"/")
 	}

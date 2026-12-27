@@ -18,7 +18,7 @@ import (
 	"strings"
 )
 
-const version = "0.4.0"
+const version = "0.4.1"
 
 // 受け取るメッセージの上限（Chrome → ホストは最大 64MiB だが、ここでは十分小さくてよい）
 const maxMessage = 1 << 20
@@ -135,14 +135,20 @@ func (a *app) handle(req request) map[string]any {
 		p, err = a.findMoved(req.Src, req.DestDir, req.Sub, req.File)
 		out = map[string]any{"path": p} // 見つからなければ空文字
 	case "checkUpdate":
-		out, err = a.checkUpdate()
+		out, err = a.checkUpdate(req.ExtVersion)
+	case "findExtension":
+		out = map[string]any{"found": a.knowsExtension(req.ExtVersion)}
+	case "pickExtension":
+		var p string
+		p, err = a.pickExtension(req.ExtVersion)
+		out = map[string]any{"path": p} // キャンセル時は空文字
 	case "applyUpdate":
 		out, err = a.applyUpdate(req.ExtVersion)
 	case "listVolumes":
 		out = map[string]any{"volumes": listVolumes()}
 	case "pickFolder":
 		var p string
-		p, err = pickFolder(expandHome(req.StartDir))
+		p, err = pickFolder(expandHome(req.StartDir), pickDestMsg)
 		out = map[string]any{"path": p} // キャンセル時は空文字
 	case "openFolder":
 		err = openFolder(req.Path, req.Reveal)

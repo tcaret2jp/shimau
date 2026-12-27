@@ -59,7 +59,7 @@ Add-Type -AssemblyName System.Windows.Forms
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $owner = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true; ShowInTaskbar = $false }
 $d = New-Object System.Windows.Forms.FolderBrowserDialog
-$d.Description = 'shimau：保存先のフォルダを選んでください'
+$d.Description = $env:SHIMAU_MSG
 $d.ShowNewFolderButton = $true
 if ($env:SHIMAU_START -and (Test-Path -LiteralPath $env:SHIMAU_START)) { $d.SelectedPath = $env:SHIMAU_START }
 if ($d.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($d.SelectedPath) }
@@ -67,9 +67,9 @@ $owner.Dispose()
 `
 
 // pickFolder はエクスプローラーのフォルダ選択ダイアログを出す。キャンセルなら空文字。
-func pickFolder(start string) (string, error) {
+func pickFolder(start, msg string) (string, error) {
 	cmd := hidden(exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-STA", "-ExecutionPolicy", "Bypass", "-Command", pickPS))
-	cmd.Env = append(os.Environ(), "SHIMAU_START="+start)
+	cmd.Env = append(os.Environ(), "SHIMAU_START="+start, "SHIMAU_MSG="+msg)
 	out, err := cmd.Output()
 	if err != nil {
 		return "", err
