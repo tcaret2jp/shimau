@@ -82,7 +82,7 @@ export async function resolveWaiting(w, patch) {
   });
   const found = await updateHistory(w.historyId, patch);
   if (!found) {
-    const { historyId, since, src, ...rest } = w;
+    const { historyId, since, src, ai, page, ...rest } = w;
     await addHistory({ ...rest, path: src, ...patch });
   }
 }

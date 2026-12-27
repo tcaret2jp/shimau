@@ -1,0 +1,19 @@
+main{padding:16px;display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
+.file{font-weight:650;font-size:15px;overflow-wrap:anywhere}
+.search{display:flex;align-items:center;gap:8px;background:var(--surface);border:1px solid var(--border);border-radius:9px;padding:6px 10px}
+.search:focus-within{border-color:var(--accent)}
+.search svg{width:15px;height:15px;color:var(--text-3)}
+.search input{border:0;background:none;outline:none;width:100%;font-size:13px}
+.subj{display:grid;gap:4px;max-height:calc(100vh - 290px);min-height:130px;overflow-y:auto;align-content:start}
+.subj button{display:flex;align-items:center;gap:10px;min-height:42px;border:1px solid transparent;background:none;border-radius:9px;padding:6px 10px;text-align:left}
+.subj button:hover{background:var(--hover)}
+.subj button.best{background:var(--accent-soft);border-color:var(--accent)}
+.subj svg{width:17px;height:17px;color:var(--text-2);flex:none}
+.subj .nm{min-width:0;overflow-wrap:anywhere}
+.subj small{margin-left:auto;color:var(--text-2);font-size:12px;flex:none}
+.end{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.with-btn{display:flex;gap:8px}
+.input{flex:1;min-width:0;background:var(--surface-2);border:1px solid transparent;border-radius:9px;padding:9px 12px;outline:none}
+.input:focus{border-color:var(--accent)}
+.err{font-size:12.5px;color:var(--ng)}
+.err:empty{display:none}

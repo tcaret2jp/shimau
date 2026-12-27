@@ -1,9 +1,10 @@
 import { normalizeDomain } from '../lib/domain.js';
 import { load, updateRules, updateDests, clearHistory, newId, currentOs } from '../lib/store.js';
-import { call, session } from '../lib/native.js';
+import { call, session, reasonText } from '../lib/native.js';
 import { buildExport, parseImport, previewMerge, mergeImport } from '../lib/backup.js';
 import { detectKind, KIND_LABEL } from '../lib/kinds.js';
 import { svg, esc, chip, fav, paintIcons, fmtTime, relTime, destKind, isOn, setToggle } from '../ui/parts.js';
+import { API as AI_API } from '../lib/subfolder.js';
 import { WAIT_TEXT } from '../lib/waiting.js';
 import { getUpdate, patchUpdate, availableVersion, requestUpdate, extVersion } from '../lib/update.js';
 
@@ -217,6 +218,20 @@ $('uauto').onclick = async () => {
   renderUpdate();
   toast(U.auto ? '新しい版が出たら自動で更新します' : '新しい版が出たら、お知らせしてから更新します');
 };
+/* ---------- AI ---------- */
+// 寄付の受付先。決まったらここに URL を入れる（空の間は欄を出さない）
+const DONATE_URL = '';
+$('donate').hidden = !DONATE_URL;
+$('donate-open').onclick = () => chrome.tabs.create({ url: DONATE_URL });
+$('ai-test').onclick = async () => {
+  $('ai-test').disabled = true;
+  $('ai-state').className = 'pill';
+  $('ai-state').textContent = '確認しています…';
+  const r = await fetch(AI_API, { credentials: 'omit', signal: AbortSignal.timeout(8000) }).then((x) => (x.ok ? x.json() : null), () => null);
+  $('ai-state').className = `pill ${r?.ready ? 'ok' : 'ng'}`;
+  $('ai-state').textContent = r?.ready ? '使えます' : r ? '準備中です' : 'つながりません';
+  $('ai-test').disabled = false;
+};
 $('reconnect').onclick = async () => {
   await checkHelper();
   toast(helper.connected ? 'ヘルパーに接続しました' : 'ヘルパーに接続できませんでした');
@@ -259,7 +274,7 @@ function renderRules() {
       const d = byId.get(r.destId);
       return `<div class="card rule${r.enabled ? '' : ' disabled'}" data-id="${esc(r.id)}">
         ${fav(r.domain)}
-        <div class="info"><div class="dom">${esc(r.domain)}</div><div class="mode">${r.includeSubdomains ? 'サブドメインも含む' : '完全一致のみ'}</div></div>
+        <div class="info"><div class="dom">${esc(r.domain)}</div><div class="mode">${r.includeSubdomains ? 'サブドメインも含む' : '完全一致のみ'}${r.ai ? '・AI でサブフォルダに分ける' : ''}</div></div>
         <span class="arrow">${svg('arrow')}</span><div class="dest">${chip(d, os)}</div>
         <div class="more"><button class="iconbtn" aria-label="${esc(r.domain)} を編集" data-edit>${svg('edit')}</button>
           <button class="iconbtn" aria-label="${esc(r.domain)} を削除" data-del>${svg('trash')}</button></div>
@@ -317,9 +332,43 @@ function ruleModal(rule) {
       .join('')}</div></div>
     <div class="row" style="margin-bottom:10px"><div><div>サブドメインも含む</div><div class="small muted">オフにすると完全一致のみ（www. は常に含みます）</div></div>
       <button class="toggle" role="switch" aria-checked="${rule ? rule.includeSubdomains : true}" aria-label="サブドメインも含む" id="m-sub"></button></div>
+    <div class="row" style="margin-bottom:10px"><div><div>AI でサブフォルダに分ける</div><div class="small muted">保存先の中のフォルダから、合うものを選びます</div></div>
+      <button class="toggle" role="switch" aria-checked="${!!rule?.ai}" aria-label="AI でサブフォルダに分ける" id="m-ai"></button></div>
+    <div class="aibox" id="m-aibox" hidden><div class="small muted" id="m-aihead"></div><div class="tags" id="m-tags"></div>
+      <div class="small muted">ファイル名、ページのタイトルと URL、フォルダ名を、shimau のサーバーを通して AI（Jev）に送ります。ファイルの中身は送りません。</div></div>
     <div class="err" id="m-err"></div>
     <div class="foot"><button class="btn ghost" data-close>キャンセル</button><button class="btn primary" id="m-save">保存</button></div>`);
   $('m-dom').focus();
+  const gen = modalGen;
+  let previewSeq = 0;
+  // いまの候補（保存先のすぐ下のフォルダ）を見せる
+  const preview = async () => {
+    const on = isOn($('m-ai'));
+    $('m-aibox').hidden = !on;
+    if (!on) return;
+    const seq = ++previewSeq;
+    const show = (head, names = []) => {
+      if (gen !== modalGen || seq !== previewSeq) return;
+      $('m-aihead').textContent = head;
+      $('m-tags').innerHTML = names.map((n) => `<span>${esc(n)}</span>`).join('');
+    };
+    show('候補を確認しています…');
+    const destDir = S.dests.find((d) => d.id === destId)?.paths?.[os];
+    if (!destDir) return show('この PC のフォルダが未設定のため、候補を確認できません');
+    try {
+      const { folders } = await call('listFolders', { destDir });
+      if (!folders.length) return show('保存先の中にフォルダがありません。フォルダを作ると、次のダウンロードから分けます');
+      const rest = folders.length - 20;
+      show(`いまの候補（${folders.length} 個）`, rest > 0 ? [...folders.slice(0, 20), `ほか ${rest} 個`] : folders);
+    } catch (e) {
+      show(e.code === 'BAD_REQUEST' ? 'ヘルパーが古いため使えません。「ヘルパー」の画面から更新してください' : `候補を確認できませんでした：${reasonText(e.code, e.message)}`);
+    }
+  };
+  $('m-ai').onclick = () => {
+    setToggle($('m-ai'), !isOn($('m-ai')));
+    preview();
+  };
+  preview();
   $('m-pick').onclick = (e) => {
     const b = e.target.closest('button');
     if (!b) return;
@@ -328,12 +377,13 @@ function ruleModal(rule) {
       x.classList.toggle('on', x === b);
       x.setAttribute('aria-checked', String(x === b));
     });
+    preview();
   };
   $('m-sub').onclick = () => setToggle($('m-sub'), !isOn($('m-sub')));
   const save = async () => {
     const domain = normalizeDomain($('m-dom').value);
     if (!domain) return ($('m-err').textContent = 'ドメインを正しく入力してください（例：drive.google.com）');
-    const data = { domain, destId, includeSubdomains: isOn($('m-sub')) };
+    const data = { domain, destId, includeSubdomains: isOn($('m-sub')), ai: isOn($('m-ai')) };
     // 保存の直前に最新のルールで確かめる（ダイアログを開いている間に別の画面で変わっていることがある）
     let err = '';
     await updateRules((rules) => {
@@ -528,7 +578,7 @@ function renderHistory() {
         const wait = h.status === 'wait';
         const d = byId.get(h.destId) || { name: h.destName, paths: {} };
         const note = ok
-          ? [h.movedLater ? `${h.access ? '許可された' : '保存先がつながった'}ので ${fmtTime(h.movedLater)} に移動しました` : '', h.renamed ? `同名ファイルがあったため「${h.renamed}」で保存` : '']
+          ? [h.kept ? 'ダウンロードフォルダの外に保存されたため、動かしていません' : '', h.sub ? `「${h.sub}」フォルダに保存` : '', h.movedLater ? `${h.access ? '許可された' : '保存先がつながった'}ので ${fmtTime(h.movedLater)} に移動しました` : '', h.renamed ? `同名ファイルがあったため「${h.renamed}」で保存` : '']
               .filter(Boolean)
               .join('。')
           : wait

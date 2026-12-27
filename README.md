@@ -8,6 +8,11 @@ Brave（Mac / Windows）で、登録したドメインのダウンロードだ�
 - 要件定義：完了・承認済み → [docs/requirements.md](docs/requirements.md)
 - デザインモック：OK 済み → [docs/mockup.html](docs/mockup.html)
 - 実装：拡張機能・ヘルパーまで完了（v0.3.3）
+  - v0.4.0（2026-12-27、**未リリース**）：**AI でサブフォルダに分ける**（要件 F9。モック v6 で OK → [docs/mockup-v6-ai-subfolder.html](docs/mockup-v6-ai-subfolder.html)。キーの欄はモックのあとでなくした）
+    - ルールで ON にすると、ファイル名・ページのタイトルと URL・フォルダ名から、保存先の中のフォルダを AI（Jev）が選ぶ。迷ったとき・つながらないときは小窓（`extension/picker/`）で選ぶ。通知の「変更する」で直せる
+    - Jev のキーは中継サーバー（`api/extension/subfolder.mjs`、Vercel）だけに置く。ヘルパーは保存先のすぐ下のフォルダにも移せるように（`helper/subfolder.go`）
+    - ダウンロードフォルダの外に自分で保存したファイルを、失敗として通知しないように
+    - Pi の Chromium ＋実際のヘルパーで通しテスト済み（Jev の応答は模擬）。Mac / Windows 実機と、本物の Jev では未確認
   - v0.3.3（2026-12-26）：Mac で、ヘルパーが自分からダウンロードフォルダなどへのアクセスの確認を出す（Brave の起動時・拡張機能の読み込み時に確かめる。動かせなかったときは、ヘルパーがアプリとして開き直して確認を出す。10 分に 1 回まで）。許可されたら、止まっていたファイルを自動で移動する（履歴は「許可待ち」）。Codex と相互レビュー、Mac 実機で確認が出ることを確認
   - v0.3.2（2026-12-26）：**Mac 実機で「コピーに失敗しました」になる問題の修正**（Codex × Claude Code の相互レビュー）
     - 原因：Brave はネイティブメッセージングのヘルパーを「自分とは別のアプリ」として起動するため、macOS はダウンロードフォルダなどへのアクセスをヘルパー自身の許可で判断する。v0.3.1 まではアプリ（.app）から実行ファイルだけを取り出して置いていたので、macOS の許可（ファイルとフォルダ・フルディスクアクセス）がアプリ単位で効かず、裏で動くため確認も出せず、`operation not permitted` で止められていた（Mac 実機の sandboxd のログで確認）
@@ -40,6 +45,12 @@ Brave（Mac / Windows）で、登録したドメインのダウンロードだ�
 - GitHub：https://github.com/tcaret2jp/shimau （Public）。Releases に v0.2.1（`shimau-helper-mac.zip`・`shimau-helper-setup.exe`）を公開済み。v0.2.1 は拡張機能だけの更新で、ヘルパーは v0.2.0 と同じもの。v0.3.0 を 2026-11-19 に公開。v0.3.1 を 2026-12-26 に公開。v0.3.2 を 2026-12-26 に公開（Mac で Brave 経由の移動を実機確認済み）。**v0.3.3 を 2026-12-26 に公開**（Latest。アップデート用も含めて 6 ファイル）
 
 ## 次にやること
+0. **v0.4.0（サブフォルダへの自動振り分け、要件 F9）を使えるようにする**
+   - Jev のクレジットを追加できるようになったら API キーを発行し、Vercel の `shimau` プロジェクトの環境変数 `JEV_API_KEY`（Production だけ）に入れて、公開し直す（とーや。2026-12-27 時点ではクレジットを追加できず未発行）→ `https://shimau.vercel.app/extension/api/subfolder` が `{"ready":true}` を返すか確かめる。それまで AI は動かず、小窓で選ぶ動作になる
+   - `shimau` の Firewall で、パスに `/subfolder` を含むものに IP ごとの回数制限を付ける（とーや）
+   - 実際のポータルのファイル名とページタイトルで精度を試し、基準（`api/extension/subfolder.mjs` の `SURE`）を決める
+   - Mac 実機で確認してから Release を出す
+   - 寄付の受付先が決まったら `extension/options/options.js` の `DONATE_URL` に入れる
 1. Mac / Windows 実機で確認（とーや）：v0.3.1 を入れる（v0.3.0 以前のヘルパーは署名の鍵が違うため自動で更新できない。今回だけ手で入れ直す。以降は自動）→ 下の「実機での確認項目」（7・8 が v0.3 の分。8 は次の版を出したときに確認）。Mac で起動と署名（ad-hoc）は 2026-12-26 に確認済み
 2. 署名の秘密鍵（`~/.config/shimau-release/ed25519.key`、2026-12-26 に作り直し）を別の安全な場所にも控える（とーや）。v0.3.0 の鍵は控えがなく失われた
 3. 実機で見つかった問題の修正 → 新しい版を Releases に出す（はじめての設定画面のダウンロードボタンは最新の Release を見る）
@@ -56,6 +67,9 @@ helper/           ネイティブヘルパー（Go）
   tools/macapp.py Mac 用アプリを Pi 上で組み立てる（ユニバーサルバイナリ・アイコン・Info.plist）
   sign-mac.sh     Pi で署名できないときに、Mac で Mac 用アプリを署名する
   install/        旧インストールスクリプト（v0.1 のターミナル用。配布物には入れない）
+api/extension/    拡張機能用の API（Vercel の関数）
+lp/               紹介ページ
+vercel.json       lp/ と api/ を Vercel のプロジェクト shimau で公開する設定
 tests/            拡張の単体テスト（node --test）
 docs/             要件定義・デザインモック
 ```
@@ -154,9 +168,14 @@ Mac で「このまま開く」を押したあと、もう一度ヘルパーを�
 - 書き出した動画は `docs/media/`（モック用）と `extension/welcome/media/`（はじめての設定画面）の両方に置く
 - `video/raw/`（元の録画など）と `video/out/` は git に入れない
 
+## 拡張機能用の API（AI の振り分け）
+- `api/extension/`：拡張機能から頼まれて Jev に判定させる Vercel の関数。LP と同じ Vercel プロジェクト `shimau` で動く
+- 公開 URL は `https://shimau.vercel.app/extension/api/subfolder`。Vercel は関数を `api/` にしか置けないため、`vercel.json` の `rewrites` で URL を割り当てている（別のサーバーへの転送ではない）
+- 環境変数は `JEV_API_KEY`（Production だけ）。配布済みの拡張機能が呼ぶので、URL は変えない
+
 ## LP（紹介ページ）
 - `lp/`：Vercel でそのまま配信する静的ページ（`index.html`・`favicon.svg`・`og.png`・`media/`）。ビルドなし
-- Vercel では Root Directory を `lp` にする。公開 URL は `shimau.vercel.app` の予定（OG 画像・紹介ムービーの最後に表示）。変わったら `lp/index.html` の `og:` と `video/src/promo.html` の URL を直す
+- Vercel の Root Directory は空欄（リポジトリの一番上）にする。`vercel.json` の `outputDirectory` で `lp/` の中だけをページとして公開する。公開 URL は `shimau.vercel.app` の予定（OG 画像・紹介ムービーの最後に表示）。変わったら `lp/index.html` の `og:` と `video/src/promo.html` の URL を直す
 - ダウンロードボタンは GitHub の最新 Release ページへ（Brave ウェブストアには未公開のため）
 
 ## 紹介ムービー（X・Instagram 用）

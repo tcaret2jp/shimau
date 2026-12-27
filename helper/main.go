@@ -18,7 +18,7 @@ import (
 	"strings"
 )
 
-const version = "0.3.3"
+const version = "0.4.0"
 
 // 受け取るメッセージの上限（Chrome → ホストは最大 64MiB だが、ここでは十分小さくてよい）
 const maxMessage = 1 << 20
@@ -31,6 +31,8 @@ type request struct {
 	Path     string   `json:"path"`
 	Reveal   bool     `json:"reveal"`
 	StartDir string   `json:"startDir"`
+	// 保存先のすぐ下のフォルダの名前（空なら保存先の直下）
+	Sub string `json:"sub"`
 	// applyUpdate：今の拡張機能の版
 	ExtVersion string `json:"extVersion"`
 }
@@ -110,7 +112,17 @@ func (a *app) handle(req request) map[string]any {
 		out = map[string]any{}
 	case "move":
 		var p string
-		p, err = a.move(req.Src, req.DestDir)
+		p, err = a.moveTo(req.Src, req.DestDir, req.Sub)
+		out = map[string]any{"path": p}
+	case "listFolders":
+		out, err = a.listFolders(req.DestDir, req.Src)
+	case "createFolder":
+		var name string
+		name, err = a.createFolder(req.DestDir, req.Sub)
+		out = map[string]any{"name": name}
+	case "relocate":
+		var p string
+		p, err = a.relocate(req.Path, req.DestDir, req.Sub)
 		out = map[string]any{"path": p}
 	case "checkPaths":
 		out = map[string]any{"result": checkPaths(req.Paths)}

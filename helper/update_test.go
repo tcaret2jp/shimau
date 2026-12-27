@@ -155,19 +155,19 @@ func TestCmpVersion(t *testing.T) {
 }
 
 func TestCheckUpdate(t *testing.T) {
-	newFakeRelease(t, "0.4.0", newExtZip(t, "0.4.0"))
+	newFakeRelease(t, "0.99.0", newExtZip(t, "0.99.0"))
 	out, err := (&app{}).checkUpdate()
 	if err != nil {
 		t.Fatal(err)
 	}
 	l := out["latest"].(map[string]any)
-	if l["version"] != "0.4.0" || l["url"] != "https://example.invalid/v0.4.0" {
+	if l["version"] != "0.99.0" || l["url"] != "https://example.invalid/v0.99.0" {
 		t.Fatalf("latest = %v", l)
 	}
 }
 
 func TestCheckUpdateBadSignature(t *testing.T) {
-	f := newFakeRelease(t, "0.4.0", newExtZip(t, "0.4.0"))
+	f := newFakeRelease(t, "0.99.0", newExtZip(t, "0.99.0"))
 	f.tamper = true
 	if _, err := (&app{}).checkUpdate(); code(err) != "BAD_SIGNATURE" {
 		t.Fatalf("err = %v", err)
@@ -191,7 +191,7 @@ func TestCheckUpdateNetwork(t *testing.T) {
 }
 
 func TestApplyUpdateExtension(t *testing.T) {
-	newFakeRelease(t, "0.4.0", newExtZip(t, "0.4.0"))
+	newFakeRelease(t, "0.99.0", newExtZip(t, "0.99.0"))
 	d := extDir(t, "0.3.0", testKey)
 	other := extDir(t, "1.0.0", "SOMEONE-ELSE") // 同じ id で別の拡張機能（key が違う）は触らない
 	fakeBrave(t, d, other)
@@ -209,7 +209,7 @@ func TestApplyUpdateExtension(t *testing.T) {
 	if read(t, filepath.Join(d, "keep-me.txt")) != "user file" {
 		t.Fatal("古い版にしかないファイルを消した")
 	}
-	if manifestKey([]byte(read(t, filepath.Join(d, "manifest.json")))) != testKey || !bytes.Contains([]byte(read(t, filepath.Join(d, "manifest.json"))), []byte("0.4.0")) {
+	if manifestKey([]byte(read(t, filepath.Join(d, "manifest.json")))) != testKey || !bytes.Contains([]byte(read(t, filepath.Join(d, "manifest.json"))), []byte("0.99.0")) {
 		t.Fatal("manifest.json が新しくない")
 	}
 	if read(t, filepath.Join(other, "background.js")) != "old" {
@@ -221,7 +221,7 @@ func TestApplyUpdateExtension(t *testing.T) {
 }
 
 func TestApplyUpdateDevFolder(t *testing.T) {
-	newFakeRelease(t, "0.4.0", newExtZip(t, "0.4.0"))
+	newFakeRelease(t, "0.99.0", newExtZip(t, "0.99.0"))
 	d := extDir(t, "0.3.0", testKey)
 	os.MkdirAll(filepath.Join(filepath.Dir(d), ".git"), 0o755) // リポジトリの extension フォルダ
 	fakeBrave(t, d)
@@ -238,7 +238,7 @@ func TestApplyUpdateDevFolder(t *testing.T) {
 }
 
 func TestApplyUpdateNotFoundAndCurrent(t *testing.T) {
-	f := newFakeRelease(t, "0.4.0", newExtZip(t, "0.4.0"))
+	f := newFakeRelease(t, "0.99.0", newExtZip(t, "0.99.0"))
 	fakeBrave(t)
 	out, err := (&app{}).applyUpdate("0.3.0")
 	if err != nil {
@@ -248,18 +248,18 @@ func TestApplyUpdateNotFoundAndCurrent(t *testing.T) {
 		t.Fatalf("status = %v", s)
 	}
 	// 拡張機能が最新ならダウンロードしない
-	n := f.hits["/download/v0.4.0/shimau-extension.zip"]
-	out, err = (&app{}).applyUpdate("0.4.0")
+	n := f.hits["/download/v0.99.0/shimau-extension.zip"]
+	out, err = (&app{}).applyUpdate("0.99.0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s := out["extension"].(map[string]any)["status"]; s != "current" || f.hits["/download/v0.4.0/shimau-extension.zip"] != n {
+	if s := out["extension"].(map[string]any)["status"]; s != "current" || f.hits["/download/v0.99.0/shimau-extension.zip"] != n {
 		t.Fatalf("status = %v", s)
 	}
 }
 
 func TestApplyUpdateBadFile(t *testing.T) {
-	f := newFakeRelease(t, "0.4.0", newExtZip(t, "0.4.0"))
+	f := newFakeRelease(t, "0.99.0", newExtZip(t, "0.99.0"))
 	f.badFile = true
 	d := extDir(t, "0.3.0", testKey)
 	fakeBrave(t, d)
@@ -296,16 +296,16 @@ func TestReplaceHelper(t *testing.T) {
 	t.Cleanup(func() { helperExePath = old })
 
 	// 起動しない版は入れず、元に戻す
-	if err := replaceHelper([]byte("#!/bin/sh\nexit 1\n"), "0.4.0"); code(err) != "BAD_FILE" {
+	if err := replaceHelper([]byte("#!/bin/sh\nexit 1\n"), "0.99.0"); code(err) != "BAD_FILE" {
 		t.Fatalf("err = %v", err)
 	}
 	if exeVersion(exe) != "0.3.0" {
 		t.Fatal("元に戻っていない")
 	}
-	if err := replaceHelper([]byte("#!/bin/sh\necho shimau-helper 0.4.0 \"(linux/arm64)\"\n"), "0.4.0"); err != nil {
+	if err := replaceHelper([]byte("#!/bin/sh\necho shimau-helper 0.99.0 \"(linux/arm64)\"\n"), "0.99.0"); err != nil {
 		t.Fatal(err)
 	}
-	if exeVersion(exe) != "0.4.0" {
+	if exeVersion(exe) != "0.99.0" {
 		t.Fatal("置き換わっていない")
 	}
 	if _, err := os.Stat(exe + ".old"); !os.IsNotExist(err) {
@@ -327,8 +327,8 @@ func TestCheckFiles(t *testing.T) {
 }
 
 func TestApplyUpdateNoDowngradeOtherProfile(t *testing.T) {
-	newFakeRelease(t, "0.4.0", newExtZip(t, "0.4.0"))
-	newer := extDir(t, "0.5.0", testKey) // 別のプロフィールではもっと新しい版
+	newFakeRelease(t, "0.99.0", newExtZip(t, "0.99.0"))
+	newer := extDir(t, "1.0.0", testKey) // 別のプロフィールではもっと新しい版
 	older := extDir(t, "0.3.0", testKey)
 	fakeBrave(t, newer, older)
 	out, err := (&app{}).applyUpdate("0.3.0")
@@ -344,7 +344,7 @@ func TestApplyUpdateNoDowngradeOtherProfile(t *testing.T) {
 }
 
 func TestApplyUpdateLocked(t *testing.T) {
-	newFakeRelease(t, "0.4.0", newExtZip(t, "0.4.0"))
+	newFakeRelease(t, "0.99.0", newExtZip(t, "0.99.0"))
 	lock := filepath.Join(t.TempDir(), "lock")
 	old := updateLockPath
 	updateLockPath = func() string { return lock }
@@ -374,7 +374,7 @@ func TestWriteExtensionRollback(t *testing.T) {
 	os.Chmod(filepath.Join(d, "lib"), 0o555)
 	t.Cleanup(func() { os.Chmod(filepath.Join(d, "lib"), 0o755) })
 	err := writeExtension(d, map[string][]byte{
-		"manifest.json":  []byte(manifest("0.4.0", testKey)),
+		"manifest.json":  []byte(manifest("0.99.0", testKey)),
 		"background.js":  []byte("new"),
 		"lib/waiting.js": []byte("x"),
 	})

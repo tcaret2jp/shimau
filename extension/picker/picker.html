@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>shimau - フォルダを選ぶ</title>
+<link rel="stylesheet" href="../ui/common.css">
+<link rel="stylesheet" href="picker.css">
+</head>
+<body>
+<main id="main" hidden>
+  <div><div class="file" id="file"></div><div class="small muted" id="ask"></div></div>
+  <div class="note wait" id="note" hidden><span class="i" data-icon="alert"></span><div><b id="note-t"></b><span id="note-d"></span></div></div>
+  <label class="search"><span data-icon="search"></span><input id="q" placeholder="フォルダを絞り込む" aria-label="フォルダを絞り込む" autocomplete="off"></label>
+  <div class="subj" id="list"></div>
+  <form class="with-btn" id="make" hidden><input class="input" id="name" maxlength="60" placeholder="フォルダの名前" aria-label="フォルダの名前" autocomplete="off"><button class="btn primary">作って入れる</button></form>
+  <div class="err" id="err" role="alert"></div>
+  <div class="end"><button class="btn text" id="new"><span data-icon="plus"></span>新しいフォルダ</button><button class="btn ghost" id="root"></button></div>
+  <div class="small muted" id="foot"></div>
+</main>
+<script type="module" src="picker.js"></script>
+</body>
+</html>

@@ -14,6 +14,7 @@
     <a class="nav" href="#rules"><span data-icon="list"></span>ルール<span class="badge" id="n-rules"></span></a>
     <a class="nav" href="#dests"><span data-icon="folder"></span>保存先<span class="badge" id="n-dests"></span></a>
     <a class="nav" href="#history"><span data-icon="clock"></span>履歴<span class="badge w" id="n-wait"></span></a>
+    <a class="nav" href="#ai"><span data-icon="spark"></span>AI</a>
     <a class="nav" href="#backup"><span data-icon="box"></span>バックアップ</a>
     <a class="nav" href="#helper"><span data-icon="plug"></span>ヘルパー<span class="badge w" id="n-update"></span></a>
     <div class="foot"><span class="dot" data-hdot></span><span data-htext>確認中…</span></div>
@@ -54,6 +55,19 @@
         </div>
       </div>
       <div id="history"></div>
+    </section>
+
+    <section class="view" data-v="ai">
+      <h1>AI</h1><p class="lead">大学のポータルのように、1 つのサイトにいろいろな資料が集まるとき、保存先の中のフォルダまで分けます。</p>
+      <div class="grid2">
+        <div class="card panel"><h2>サブフォルダへの自動振り分け</h2>
+          <p>ルールの編集で「AI でサブフォルダに分ける」を ON にすると使えます。AI が迷ったときや、つながらないときは、小さな窓で選べます。</p>
+          <div class="inline"><button class="btn ghost" id="ai-test"><span data-icon="refresh"></span>接続を試す</button><span id="ai-state" role="status"></span></div>
+          <div class="setrow"><div class="t"><div>送るもの</div><div>ファイル名、ダウンロードしたページのタイトルと URL（? 以降は除く）、保存先の中のフォルダ名。shimau のサーバーを通して、判定用の AI「Jev」（TypeSafe AI）に送ります。</div></div></div>
+          <div class="setrow"><div class="t"><div>送らないもの</div><div>ファイルの中身、保存先の場所、ON にしていないルールのダウンロード。</div></div></div></div>
+        <div class="card panel" id="donate" hidden><h2>shimau を応援する</h2><p>shimau は無料で使えます。役に立ったら、寄付で開発を応援してもらえるとうれしいです。寄付をしなくても、使える機能は同じです。</p>
+          <button class="btn primary" id="donate-open"><span data-icon="open"></span>寄付のページを開く</button></div>
+      </div>
     </section>
 
     <section class="view" data-v="backup">

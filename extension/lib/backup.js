@@ -8,7 +8,7 @@ export function buildExport({ rules, dests }, now = new Date()) {
     format: BACKUP_FORMAT,
     version: 1,
     exportedAt: now.toISOString(),
-    rules: rules.map(({ id, domain, destId, includeSubdomains, enabled }) => ({ id, domain, destId, includeSubdomains, enabled })),
+    rules: rules.map(({ id, domain, destId, includeSubdomains, enabled, ai }) => ({ id, domain, destId, includeSubdomains, enabled, ...(ai ? { ai: true } : {}) })),
     dests: dests.map(({ id, name, paths }) => ({ id, name, paths: { mac: paths?.mac || '', win: paths?.win || '' } })),
   };
 }
@@ -44,6 +44,7 @@ export function parseImport(text) {
       destId: r.destId,
       includeSubdomains: r.includeSubdomains !== false,
       enabled: r.enabled !== false,
+      ...(r.ai === true ? { ai: true } : {}),
     });
   }
   return { rules, dests };

@@ -2,6 +2,7 @@ import { hostOf, siteDomain, findRule } from '../lib/domain.js';
 import { load, updateRules, newId, currentOs } from '../lib/store.js';
 import { ping, call } from '../lib/native.js';
 import { svg, esc, chip, fav, paintIcons, relTime, destKind } from '../ui/parts.js';
+import { placeName } from '../lib/subfolder.js';
 import { getUpdate, availableVersion, requestUpdate } from '../lib/update.js';
 
 const $ = (id) => document.getElementById(id);
@@ -179,7 +180,7 @@ function renderRecent() {
         ? `接続待ち：${esc(h.destName)}につながったら移動`
         : fail
           ? esc(h.reason) + (/ダウンロードフォルダ/.test(h.reason || '') ? '' : '（ダウンロードフォルダに残しました）')
-          : esc(h.destName) + (h.movedLater ? '・つながったので移動しました' : '');
+          : h.kept ? 'ダウンロードフォルダの外に保存（動かしていません）' : esc(placeName(h.destName, h.sub)) + (h.movedLater ? '・つながったので移動しました' : '');
       return `<button data-i="${i}" title="フォルダを開く">
         <span class="ic ${k}">${svg(wait ? 'clock' : fail ? 'alert' : k)}</span>
         <span class="t"><div class="fn">${esc(h.renamed || h.filename)}</div><div class="meta${wait ? ' w' : ''}">${meta}</div></span>

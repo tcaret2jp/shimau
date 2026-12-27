@@ -1,7 +1,8 @@
 // バックグラウンド：ダウンロードを監視し、ルールに一致したものだけ完了後にヘルパーで移動する
 // あわせて、保存先の接続待ち（lib/waiting.js）とアップデート（lib/update.js）を受け持つ
 import { findRule, pickSourceHost } from './lib/domain.js';
-import { loadConfig, addHistory, currentOs } from './lib/store.js';
+import { loadConfig, addHistory, updateHistory, updateWaiting, updatePicks, newId, currentOs } from './lib/store.js';
+import { classify, pageOf, addRecent, placeName, MAX_FOLDERS } from './lib/subfolder.js';
 import { call, session, reasonText, isNoAccess } from './lib/native.js';
 import { planRetry, addWaiting, resolveWaiting, cancelWaiting, movedMessage, sameFile, WAIT_TEXT, RETRY_ALARM } from './lib/waiting.js';
 import {
@@ -48,6 +49,13 @@ async function decide(item) {
   const dest = dests.find((d) => d.id === rule.destId);
   if (!dest) return null;
   const decision = { ruleId: rule.id, destId: dest.id, site: host };
+  if (rule.ai) {
+    // AI に渡すページの情報は、完了するころには別のページに移っていることがあるので、ここで覚える
+    const tabs = await chrome.tabs.query({}).catch(() => []);
+    const [active] = await chrome.tabs.query({ active: true, lastFocusedWindow: true }).catch(() => []);
+    decision.ai = true;
+    decision.page = pageOf(tabs, item.referrer, active);
+  }
   await chrome.storage.session.set({ [pendingKey(item.id)]: decision });
   // 判定している間にキャンセルされていたら、残さない（キャンセル時の forget より後に書いてしまうため）
   const [now] = await chrome.downloads.search({ id: item.id }).catch(() => []);
@@ -106,42 +114,216 @@ async function processDownload(id, decision) {
   const base = { filename: name, site: decision.site, destId: dest.id, destName: dest.name };
 
   // 接続待ちにしたとき、あとで「同じファイルか」を確かめるための情報
-  const meta = { size: item.fileSize > 0 ? item.fileSize : undefined, endTime: item.endTime ? Date.parse(item.endTime) : Date.now() };
+  const extra = decision.ai ? { ai: true, page: decision.page } : {};
+  const meta = { ...extra, size: item.fileSize > 0 ? item.fileSize : undefined, endTime: item.endTime ? Date.parse(item.endTime) : Date.now() };
   if (!destDir) return fail(base, src, 'NO_PATH');
 
   let res;
   try {
-    res = await session((send) => moveIn(send, src, destDir));
+    res = await session((send) => sortIn(send, { src, ...base, ...meta }, destDir));
   } catch (e) {
     return fail(base, src, e.code, e.message, meta, e.grant);
   }
+  if (res.ask) return addPick({ src, ...base, ...meta, ...res.ask });
+  await saved({ src, ...base, ...meta }, res, destDir);
+}
+
+// 動かせたあとの記録と通知。job.historyId があれば、その履歴を書き換える（接続待ちだったもの）
+async function saved(job, { path, sub }, destDir, { quiet = false } = {}) {
   await chrome.storage.session.remove([accessKey(destDir), accessKey('downloads')]); // 動かせた：許可の通知を忘れる
-  const finalName = basename(res.path);
-  await addHistory({ ...base, status: 'ok', path: res.path, renamed: finalName !== name ? finalName : undefined });
+  const finalName = basename(path);
+  const renamed = finalName !== job.filename ? finalName : undefined;
+  const historyId = await record(job, { status: 'ok', path, sub: sub || undefined, renamed, reason: undefined, ...(job.historyId ? { movedLater: Date.now() } : {}) });
+  if (quiet) return;
   await notify({
-    title: `${dest.name} に保存しました`,
-    message: finalName !== name ? `${finalName}（同名ファイルがあったため名前を変更）` : finalName,
-    action: { open: res.path },
-    buttons: ['フォルダを開く'],
+    title: `${placeName(job.destName, sub)} に保存しました`,
+    message: renamed ? `${finalName}（同名ファイルがあったため名前を変更）` : finalName,
+    action: { open: path, change: job.ai ? { ...baseOf(job), historyId, path } : undefined },
+    buttons: job.ai ? ['フォルダを開く', '変更する'] : ['フォルダを開く'],
   });
 }
 
-// 1 回の接続の中で「移動 →（許可リストが古ければ）同期 → 再移動」まで済ませる
-async function moveIn(send, src, destDir) {
+const baseOf = ({ filename, site, destId, destName }) => ({ filename, site, destId, destName });
+
+// 履歴に書く。すでに記録があれば書き換え、消去されていたら足す。履歴の id を返す
+async function record(job, patch) {
+  if (job.historyId && (await updateHistory(job.historyId, patch))) return job.historyId;
+  return addHistory({ ...baseOf(job), ...patch });
+}
+
+/* ---------- サブフォルダへの振り分け（要件 F9） ---------- */
+
+// 保存先に入れる。AI で分けるルールなら入れるフォルダを決めてから。
+// { path, sub } 動かした ／ { ask: { folders, suggest, why } } 選んでもらう必要がある
+async function sortIn(send, job, destDir) {
+  if (!job.ai) return { path: (await moveIn(send, job.src, destDir)).path };
+  let list;
   try {
-    return await send('move', { src, destDir });
+    list = await withSync(send, 'listFolders', { destDir, src: job.src });
   } catch (e) {
-    if (e.code !== 'DEST_NOT_ALLOWED') throw e;
-    await send('syncDestinations', { paths: await destPaths() });
-    return await send('move', { src, destDir });
+    if (e.code !== 'BAD_REQUEST') throw e; // 古いヘルパーにはない：保存先の直下に入れる
+    list = { folders: [] };
+  }
+  const { folders, more } = list;
+  if (!folders.length) return { path: (await moveIn(send, job.src, destDir)).path };
+  if (more || folders.length > MAX_FOLDERS) return { ask: { folders, why: 'many' } };
+  let r;
+  try {
+    r = await classify({ filename: job.filename, page: job.page, folders });
+  } catch (e) {
+    console.warn('classify failed', e.message);
+    return { ask: { folders, why: 'offline' } };
+  }
+  if (!r.sub) return { ask: { folders, why: 'unsure', suggest: r.suggest } };
+  try {
+    return { path: (await moveIn(send, job.src, destDir, r.sub)).path, sub: r.sub };
+  } catch (e) {
+    if (e.code === 'SUB_NOT_FOUND') return { ask: { folders: folders.filter((f) => f !== r.sub), why: 'unsure' } };
+    throw e;
   }
 }
 
-async function fail(base, src, code, detail, meta = {}, grant = false) {
+const PICK_WIN = 'pickerWin'; // 小窓のウィンドウの id（storage.session）
+let pickerQueue = Promise.resolve(); // 小窓を二重に開かない
+
+// 選んでもらうファイルを加えて、小窓を出す（開いていればその中で順に選ぶ）
+async function addPick(pick) {
+  await updatePicks((list) => void list.push({ id: newId(), ...pick }));
+  pickerQueue = pickerQueue.then(showPicker).catch(async (e) => {
+    console.error('picker failed', e);
+    await flushPicks(); // 小窓を出せないときは、保存先の直下に入れる
+  });
+  return pickerQueue;
+}
+
+async function showPicker() {
+  const { [PICK_WIN]: id } = await chrome.storage.session.get(PICK_WIN);
+  if (id != null) {
+    const ok = await chrome.windows.update(id, { focused: true }).then(() => true, () => false);
+    if (ok) return;
+  }
+  const w = await chrome.windows.create({ url: chrome.runtime.getURL('picker/picker.html'), type: 'popup', width: 440, height: 640, focused: true });
+  await chrome.storage.session.set({ [PICK_WIN]: w.id });
+}
+
+chrome.windows.onRemoved.addListener(async (id) => {
+  const s = await chrome.storage.session.get(PICK_WIN);
+  if (s[PICK_WIN] !== id) return;
+  await chrome.storage.session.remove(PICK_WIN);
+  await flushPicks();
+});
+
+// 処理するファイルを取る（小窓のボタンと、窓を閉じたときの処理が重ならないように印を付ける）
+async function claimPick(id, { force = false } = {}) {
+  let pick = null;
+  await updatePicks((list) => {
+    const p = list.find((x) => x.id === id);
+    if (!p || (p.busy && !force)) return false;
+    p.busy = true;
+    pick = { ...p };
+  });
+  return pick;
+}
+const dropPick = (id) => updatePicks((list) => {
+  const i = list.findIndex((x) => x.id === id);
+  if (i < 0) return false;
+  list.splice(i, 1);
+});
+
+// 選ばれなかったファイルを保存先の直下に入れる。boot：前回の途中で止まったものも含める（ブラウザの起動時）
+async function flushPicks({ boot = false } = {}) {
+  const { picks = [] } = await chrome.storage.local.get('picks');
+  for (const { id } of picks) {
+    const p = await claimPick(id, { force: boot });
+    if (!p) continue;
+    if (p.path) await dropPick(id); // 「変更する」をやめただけ：今の場所のまま
+    else await finishPick(p, '', { boot });
+  }
+}
+
+// 選ばれたフォルダに入れて、小窓の一覧から外す。名前が使えないなど、選び直せるときは { ok: false } を返す
+async function finishPick(p, sub, { create = false, boot = false } = {}) {
+  const [{ dests }, os] = await Promise.all([loadConfig(), currentOs()]);
+  const destDir = dests.find((d) => d.id === p.destId)?.paths?.[os];
+  const key = `pick:${p.id}`;
+  running.add(key); // 移動の途中で更新しない
+  try {
+    if (!destDir) throw Object.assign(new Error(''), { code: 'NO_PATH' });
+    const res = await session(async (send) => {
+      let name = sub;
+      if (create) name = (await withSync(send, 'createFolder', { destDir, sub })).name;
+      const r = p.path ? await withSync(send, 'relocate', { path: p.path, destDir, sub: name }) : await moveIn(send, p.src, destDir, name);
+      return { path: r.path, sub: name };
+    });
+    if (create) await updatePicks((list) => list.forEach((x) => x.destId === p.destId && !x.folders.includes(res.sub) && x.folders.push(res.sub)));
+    if (res.sub) {
+      const { recentSubs = {} } = await chrome.storage.local.get('recentSubs');
+      await chrome.storage.local.set({ recentSubs: { ...recentSubs, [p.destId]: addRecent(recentSubs[p.destId], res.sub) } });
+    }
+    await dropPick(p.id);
+    if (p.path) {
+      const finalName = basename(res.path);
+      await record(p, { status: 'ok', path: res.path, sub: res.sub || undefined, renamed: finalName !== p.filename ? finalName : undefined });
+    } else await saved({ ...p, ai: true }, res, destDir, { quiet: boot });
+    return { ok: true };
+  } catch (e) {
+    if (e.code === 'SUB_NOT_ALLOWED' || e.code === 'SUB_NOT_FOUND') {
+      await updatePicks((list) => list.forEach((x) => x.id === p.id && delete x.busy));
+      // 動かしている間に窓が閉じられていたら、選び直せないので保存先の直下に入れる
+      if ((await chrome.storage.session.get(PICK_WIN))[PICK_WIN] == null) await flushPicks();
+      return { ok: false, message: reasonText(e.code, e.message) };
+    }
+    await dropPick(p.id);
+    if (p.path) {
+      // ファイルは今の場所に残っている
+      await notify({ title: 'フォルダを変更できませんでした', message: `${reasonText(e.code, e.message)}\n${p.filename}`, action: { open: p.path }, buttons: ['フォルダを開く'] });
+    } else if (!(boot && e.code === 'SRC_NOT_FOUND')) {
+      // （起動時に見つからないのは、前回の終了の直前に動かし終えていたもの）
+      const { size, endTime, page } = p;
+      await fail(baseOf(p), p.src, e.code, e.message, { size, endTime, page, ai: true }, e.grant, p.historyId);
+    }
+    return { ok: true };
+  } finally {
+    running.delete(key);
+  }
+}
+
+// 通知の「変更する」：同じ小窓で選び直す
+async function changeFolder(c) {
+  try {
+    const [{ dests }, os] = await Promise.all([loadConfig(), currentOs()]);
+    const destDir = dests.find((d) => d.id === c.destId)?.paths?.[os];
+    if (!destDir) throw Object.assign(new Error(''), { code: 'NO_PATH' });
+    const { folders } = await session((send) => withSync(send, 'listFolders', { destDir }));
+    await addPick({ ...c, folders, why: 'change' });
+  } catch (e) {
+    await notify({ title: 'フォルダを変更できませんでした', message: `${reasonText(e.code, e.message)}\n${c.filename}`, action: { open: c.path }, buttons: ['フォルダを開く'] });
+  }
+}
+
+// 1 回の接続の中で「移動 →（許可リストが古ければ）同期 → 再移動」まで済ませる
+const moveIn = (send, src, destDir, sub = '') => withSync(send, 'move', { src, destDir, sub });
+async function withSync(send, cmd, args) {
+  try {
+    return await send(cmd, args);
+  } catch (e) {
+    if (e.code !== 'DEST_NOT_ALLOWED') throw e;
+    await send('syncDestinations', { paths: await destPaths() });
+    return await send(cmd, args);
+  }
+}
+
+async function fail(base, src, code, detail, meta = {}, grant = false, oldId = undefined) {
   const reason = reasonText(code, detail);
+  const log = (patch) => record({ ...base, historyId: oldId }, { ...patch, path: src });
+  // Brave の保存ダイアログなどで、ダウンロードフォルダの外に自分で保存した：動かさない（失敗ではない）
+  if (code === 'SRC_NOT_ALLOWED') {
+    await log({ status: 'ok', kept: true, reason: undefined });
+    return;
+  }
   // 保存先が見つからないだけなら、つながるのを待つ
   if (code === 'DEST_NOT_FOUND') {
-    const historyId = await addHistory({ ...base, status: 'wait', reason: WAIT_TEXT.waiting, path: src });
+    const historyId = await log({ status: 'wait', reason: WAIT_TEXT.waiting });
     await addWaiting({ historyId, src, ...base, ...meta });
     await notify({
       title: `${base.destName} に保存できませんでした`,
@@ -155,7 +337,7 @@ async function fail(base, src, code, detail, meta = {}, grant = false) {
     const why = reasonText('NO_ACCESS');
     if ((await currentOs()) === 'mac') {
       // Mac：許可されるのを待って、自動で移動する（ヘルパーが自分で macOS の確認を出している：grant）
-      const historyId = await addHistory({ ...base, status: 'wait', reason: WAIT_TEXT.access, access: true, path: src });
+      const historyId = await log({ status: 'wait', reason: WAIT_TEXT.access, access: true });
       await addWaiting({ historyId, src, ...base, ...meta, access: true });
       if (grant) {
         // 確認が出なかったとき（以前に拒否した など）のために「許可する」も残す
@@ -170,11 +352,11 @@ async function fail(base, src, code, detail, meta = {}, grant = false) {
       }
       return;
     }
-    await addHistory({ ...base, status: 'fail', reason: detail ? `${why}（${detail}）` : why, path: src });
+    await log({ status: 'fail', reason: detail ? `${why}（${detail}）` : why });
     await notifyNoAccess(base.destName, `${base.filename} はダウンロードフォルダに残しました`, src);
     return;
   }
-  await addHistory({ ...base, status: 'fail', reason, path: src });
+  await log({ status: 'fail', reason });
   await notify({
     title: `${base.destName} に保存できませんでした`,
     message: `${reason}\n${base.filename} はダウンロードフォルダに残しました`,
@@ -290,12 +472,23 @@ async function doRetry() {
           const { waiting: now = [] } = await chrome.storage.local.get('waiting');
           if (!now.some((x) => x.historyId === w.historyId)) continue;
           try {
-            const res = await moveIn(send, w.src, dir);
+            const res = await sortIn(send, w, dir);
+            if (res.ask) {
+              // 選んでもらう：接続待ちから外す（履歴は、入れたあとに書き換える）
+              await updateWaiting((l) => {
+                const i = l.findIndex((x) => x.historyId === w.historyId);
+                if (i < 0) return false;
+                l.splice(i, 1);
+              });
+              await addPick({ ...w, ...res.ask });
+              continue;
+            }
             await chrome.storage.session.remove([accessKey(dir), accessKey('downloads')]); // 動かせた：許可の通知を忘れる
             const finalName = basename(res.path);
             await resolveWaiting(w, {
               status: 'ok',
               path: res.path,
+              sub: res.sub,
               reason: undefined,
               renamed: finalName !== w.filename ? finalName : undefined,
               movedLater: Date.now(),
@@ -378,6 +571,7 @@ function applyUpdate(opts = {}) {
 // 中断したまま（再開されていない）のダウンロードは待たない。
 async function busy() {
   if (running.size || deciding.size || retrying) return true;
+  if ((await chrome.storage.local.get('picks')).picks?.length) return true; // フォルダを選んでいる途中
   const s = await chrome.storage.session.get(null);
   const ids = Object.keys(s)
     .filter((k) => k.startsWith('pending:'))
@@ -494,6 +688,11 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       await cancelWaiting(w);
       return { ok: true, found: true, filename: w.filename };
     },
+    // 小窓：sub に入れる（空なら保存先の直下）。create なら作ってから
+    'pick:choose': async () => {
+      const p = await claimPick(msg.id);
+      return p ? finishPick(p, String(msg.sub || ''), { create: !!msg.create }) : { ok: true };
+    },
     'update:check': () => checkUpdate({ manual: true }).then((u) => ({ ok: true, update: u })),
     'update:apply': () => applyUpdate(),
     'update:dismiss': async () => {
@@ -514,7 +713,7 @@ chrome.alarms.onAlarm.addListener((a) => {
 
 /* ---------- 通知 ---------- */
 
-// action: { open: パス } フォルダを開く ／ { update: 版 } 更新する・あとで ／ { retry } もう一度 ／ { url } ページを開く
+// action: { open: パス } フォルダを開く（change があれば 2 つ目のボタンで「変更する」）／ { update: 版 } 更新する・あとで ／ { retry } もう一度 ／ { url } ページを開く
 async function notify({ title, message, action, buttons = [] }) {
   const nid = await chrome.notifications.create({
     type: 'basic',
@@ -533,6 +732,8 @@ async function onNotification(nid, button) {
   chrome.notifications.clear(nid);
   if (a.grant && button !== 1) {
     await requestAccess(); // 「許可する」・通知の本体
+  } else if (a.change && button === 1) {
+    await changeFolder(a.change);
   } else if (a.open) {
     await call('openFolder', { path: a.open, reveal: true }).catch((e) => console.warn(e));
   } else if (a.update) {
@@ -569,7 +770,11 @@ chrome.storage.onChanged.addListener((changes, area) => {
 });
 
 function onBoot() {
-  syncRetryAlarm().then(() => retryWaiting());
+  // 選ぶ前に終了したものを保存先の直下に入れてから、接続待ちを確かめる
+  flushPicks({ boot: true })
+    .catch((e) => console.warn('flushPicks failed', e))
+    .then(() => syncRetryAlarm())
+    .then(() => retryWaiting());
   syncUpdateAlarm();
 }
 

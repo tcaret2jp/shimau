@@ -9,6 +9,9 @@
 ## 構成
 - `extension/` Brave 拡張（Manifest V3、素の JS + CSS）
 - `helper/` ネイティブヘルパー（Go。Pi 上で darwin/arm64・darwin/amd64・windows/amd64 にクロスビルド）
+- `api/extension/` 拡張機能用の API（公開 URL は `/extension/api/`）
+- `lp/` 紹介ページ
+- `vercel.json` 上の 2 つを Vercel プロジェクト `shimau` で公開する設定（Root Directory はリポジトリの一番上）
 - `docs/` 要件定義・設計メモ
 
 ## 注意

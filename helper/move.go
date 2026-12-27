@@ -96,45 +96,53 @@ func (a *app) syncDestinations(paths []string) error {
 // move はダウンロードしたファイル src を保存先フォルダ destDir に移動し、最終的なパスを返す。
 // 同名ファイルがあれば「名前 (1).拡張子」のように連番にし、上書きはしない。
 func (a *app) move(src, destDir string) (string, error) {
+	return a.moveTo(src, destDir, "")
+}
+
+// moveTo は move と同じ。sub があれば、保存先のすぐ下のそのフォルダに入れる
+func (a *app) moveTo(src, destDir, sub string) (string, error) {
 	c, err := a.loadConfig()
 	if err != nil {
 		return "", err
 	}
+	src, fi, err := a.checkSource(src, c)
+	if err != nil {
+		return "", err
+	}
+	dest, err := destFolder(c, destDir, sub)
+	if err != nil {
+		return "", err
+	}
+	return place(src, dest, fi)
+}
+
+// checkSource は src がダウンロードフォルダの中の通常のファイルかを確かめ、リンクを解決したパスを返す
+func (a *app) checkSource(src string, c config) (string, fs.FileInfo, error) {
 	src = expandHome(src)
 	if !filepath.IsAbs(src) {
-		return "", errc("SRC_NOT_ALLOWED", "絶対パスではありません: %s", src)
+		return "", nil, errc("SRC_NOT_ALLOWED", "絶対パスではありません: %s", src)
 	}
 	fi, err := os.Lstat(src)
 	if err != nil {
 		if e := accessErr(err, src); e != nil {
-			return "", e
+			return "", nil, e
 		}
-		return "", errc("SRC_NOT_FOUND", "%v", err)
+		return "", nil, errc("SRC_NOT_FOUND", "%v", err)
 	}
 	if !fi.Mode().IsRegular() {
-		return "", errc("SRC_NOT_ALLOWED", "通常のファイルではありません: %s", src)
+		return "", nil, errc("SRC_NOT_ALLOWED", "通常のファイルではありません: %s", src)
 	}
 	realSrc, ok := a.inDownloads(src, c)
 	if !ok {
-		return "", errc("SRC_NOT_ALLOWED", "ダウンロードフォルダの外のファイルです: %s", src)
+		return "", nil, errc("SRC_NOT_ALLOWED", "ダウンロードフォルダの外のファイルです: %s", src)
 	}
 	// 以降は解決済みのパスで操作する（確認とリンク差し替えの間のずれを小さくするため。
 	// 同じ PC で同時にフォルダを差し替える攻撃までは完全には防げない）
-	src = realSrc
+	return realSrc, fi, nil
+}
 
-	dest := expandHome(destDir)
-	if !filepath.IsAbs(dest) {
-		return "", errc("DEST_NOT_ALLOWED", "絶対パスではありません: %s", destDir)
-	}
-	if !containsExact(c.Destinations, dest) {
-		return "", errc("DEST_NOT_ALLOWED", "登録されていない保存先です: %s", dest)
-	}
-	if di, err := os.Stat(dest); err != nil || !di.IsDir() {
-		if e := accessErr(err, dest); e != nil {
-			return "", e // 見つからないのではなく、開けない（接続待ちにしない）
-		}
-		return "", errc("DEST_NOT_FOUND", "保存先が見つかりません: %s", dest)
-	}
+// place は確認済みの src を、確認済みのフォルダ dest に移す（上書きしない）
+func place(src, dest string, fi fs.FileInfo) (string, error) {
 	if sameDir(filepath.Dir(src), dest) {
 		return src, nil // すでに保存先にある
 	}

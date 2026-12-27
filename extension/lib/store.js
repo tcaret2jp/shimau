@@ -1,10 +1,12 @@
 // chrome.storage.local の読み書き
 //
 // 保存する形:
-//   rules:   [{ id, domain, destId, includeSubdomains, enabled }]
+//   rules:   [{ id, domain, destId, includeSubdomains, enabled, ai }]  ai: AI でサブフォルダに分ける（lib/subfolder.js）
 //   dests:   [{ id, name, paths: { mac, win } }]
-//   history: [{ id, time, filename, site, destId, destName, status: 'ok'|'fail'|'wait', reason, path, movedLater }]  新しい順・最大200件
+//   history: [{ id, time, filename, site, destId, destName, status: 'ok'|'fail'|'wait', reason, path, movedLater, sub, kept }]  新しい順・最大200件
 //   waiting: [{ historyId, src, filename, site, destId, destName, since }]  保存先の接続待ち（lib/waiting.js）
+//   picks:   [{ id, src, filename, site, destId, destName, folders, suggest, why, busy, … }]  フォルダを選んでもらうのを待っているファイル
+//   recentSubs: { 保存先の id: [最近選んだフォルダの名前] }
 //   update:  { auto, lastCheck, latest: { version, notes, url, publishedAt }, dismissed, done }  アップデート（lib/update.js）
 //   lastExport: ISO 文字列
 
@@ -47,6 +49,7 @@ function updateList(key, fn) {
 export const updateRules = (fn) => updateList('rules', fn);
 export const updateDests = (fn) => updateList('dests', fn);
 export const updateWaiting = (fn) => updateList('waiting', fn);
+export const updatePicks = (fn) => updateList('picks', fn);
 
 // 同時に完了したダウンロードの記録が上書きし合わないよう、1件ずつ順番に書く
 let historyQueue = Promise.resolve();
