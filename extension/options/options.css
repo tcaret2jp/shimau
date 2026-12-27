@@ -135,7 +135,7 @@ code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px}
 .support{margin-top:auto;display:flex;flex-direction:column;gap:2px;padding-bottom:6px;border-bottom:1px solid var(--border)}
 .side .support+.foot{margin-top:0}
 .support .nav{border:0;background:none;width:100%;text-align:left;white-space:nowrap}
-.support .nav:hover,.support .nav[aria-expanded="true"]{background:var(--hover);color:var(--text)}
+.support .nav:hover{background:var(--hover);color:var(--text)}
 .heart{flex:none;overflow:visible;transform:rotate(-5deg);transition:transform .2s}
 .nav [data-heart]{flex:none}
 .nav .heart{width:19px;height:19px;margin:0 -1px}
@@ -148,11 +148,27 @@ code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px}
 .modal .dhead h3{margin:0;flex:1}
 .modal .dhead~p{margin:0 0 10px;font-size:13.5px;color:var(--text-2)}
 .modal .dhead~.keep{background:var(--surface-2);border-radius:10px;padding:10px 12px;margin:14px 0 0;font-size:12.5px}
-.menu{position:fixed;z-index:80;width:290px;max-width:calc(100vw - 24px);background:var(--surface);border:1px solid var(--border);border-radius:12px;box-shadow:var(--shadow);padding:6px;animation:fade .15s}
-.menu button{display:flex;gap:10px;align-items:flex-start;width:100%;border:0;background:none;border-radius:8px;padding:9px 10px;text-align:left}
-.menu button:hover,.menu button:focus-visible{background:var(--hover)}
-.menu [data-icon]{color:var(--text-2);margin-top:2px}
-.menu svg{width:16px;height:16px}
-.menu b{display:block;font-size:13px;font-weight:600}
-.menu small{display:block;font-size:11.5px;color:var(--text-2)}
 @media (max-width:760px){.support{margin:0;padding:0;border:0;flex-direction:row}.support .nav{width:auto}}
+
+/* お問い合わせの入力画面（2026-12-27、モック v8） */
+.chead{display:flex;align-items:center;margin-bottom:14px}
+.modal .chead h3{margin:0;flex:1}
+.cform .seg{display:flex}
+.cform .seg button{flex:1;padding:6px 8px;font-size:12.5px;white-space:nowrap}
+.cform textarea.input{display:block;resize:vertical;min-height:112px;line-height:1.6}
+.cform textarea,.cform textarea::placeholder{font-family:inherit;color:inherit}
+.cform textarea::placeholder{color:var(--text-3)}
+.cform textarea.env{min-height:0;resize:none;border:1px dashed color-mix(in srgb,var(--text-3) 55%,transparent);background:var(--hover);color:var(--text-2);opacity:.75;cursor:not-allowed;font-size:12.5px;user-select:none}
+.cform .err{margin:5px 0 0}
+.cform .err:empty{display:none}
+.cform .input.bad{border-color:var(--ng)}
+.req{color:var(--ng);font-weight:600;margin-left:6px;font-size:11px}
+.opt-l{color:var(--text-3);font-weight:400;margin-left:6px;font-size:11px}
+.note.ngn{background:color-mix(in srgb,var(--ng) 9%,var(--surface));border-color:color-mix(in srgb,var(--ng) 28%,var(--border))}
+.note.ngn>.i{color:var(--ng)}
+.sent{text-align:center;padding:14px 8px 4px}
+.okmark{width:48px;height:48px;border-radius:50%;display:grid;place-items:center;margin:0 auto 12px;background:color-mix(in srgb,var(--ok) 15%,transparent);color:var(--ok)}
+.okmark svg{width:24px;height:24px}
+.modal .sent h3{margin:0 0 4px}
+.sent p{margin:0;font-size:13px;color:var(--text-2)}
+.modal .foot.center{justify-content:center}

@@ -7,7 +7,8 @@ Brave（Mac / Windows）で、登録したドメインのダウンロードだ�
 ## 現状（2026-12-27）
 - 要件定義：完了・承認済み → [docs/requirements.md](docs/requirements.md)
 - デザインモック：OK 済み → [docs/mockup.html](docs/mockup.html)
-- 実装：拡張機能・ヘルパーまで完了（v0.4.4）
+- 実装：拡張機能・ヘルパーまで完了（v0.4.5）
+  - v0.4.5（2026-12-27）：「お問い合わせ」を、設定画面の中で入力して送る形に変更（種類・内容・メールアドレスは必須、動作環境は編集不可）。モック → [docs/mockup-v8-contact-form.html](docs/mockup-v8-contact-form.html)。受け口は `contact-form/`（Google Apps Script）。直したら `clasp push` のあと、`clasp create-deployment -i <デプロイ ID>` で**同じ URL のまま**公開し直す（ID は `extension/lib/contact.js` の `API` の中）
   - v0.4.4（2026-12-27）：設定画面の左メニューに「shimauに寄付」（ポップアップ。「AI」の寄付欄から移動）と「お問い合わせ」（Google フォーム。種類と動作環境は入力済み）を追加。モック → [docs/mockup-v7-donate-contact.html](docs/mockup-v7-donate-contact.html)。フォームを作るスクリプトは `contact-form/`（clasp）
   - v0.4.3（2026-12-27）：寄付をお願いする理由（AI の利用料・サーバーの維持）を明記。**AI が動き始めたら「準備中の」を外す**（`extension/options/options.js` の `donate-btn`）
   - v0.4.2（2026-12-27）：設定画面の「AI」に「shimau を応援する」（寄付、Buy Me a Coffee）を表示。機能は寄付の有無で変わらない

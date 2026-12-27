@@ -5,7 +5,7 @@ import { buildExport, parseImport, previewMerge, mergeImport } from '../lib/back
 import { detectKind, KIND_LABEL } from '../lib/kinds.js';
 import { svg, HEART, esc, chip, fav, paintIcons, fmtTime, relTime, destKind, isOn, setToggle } from '../ui/parts.js';
 import { API as AI_API } from '../lib/subfolder.js';
-import { contactUrl, envText } from '../lib/contact.js';
+import { CONTACT_KIND, CONTACT_MAX, checkContact, envText, formUrl, sendContact } from '../lib/contact.js';
 import { WAIT_TEXT } from '../lib/waiting.js';
 import { getUpdate, patchUpdate, availableVersion, requestUpdate, extVersion } from '../lib/update.js';
 
@@ -139,6 +139,7 @@ async function checkHelper() {
   document.querySelectorAll('[data-htext]').forEach((d) => (d.textContent = helper.connected ? 'ヘルパー接続中' : 'ヘルパー未接続'));
   $('hbanner').hidden = helper.connected;
   $('hver').textContent = `拡張機能 ${extVersion()} ／ ヘルパー ${helper.connected ? `${helper.version}（${helper.os}/${helper.arch}）` : '—'}`;
+  if ($('c-env')) $('c-env').value = contactEnv();
   invalidate('dests');
 }
 
@@ -236,44 +237,101 @@ $('donate-btn').onclick = () => {
   };
 };
 
-// 左メニューは狭い幅で横スクロールになるので、メニューは外に置いてボタンの位置に合わせる
-function placeContact() {
-  const m = $('contact-menu');
-  if (m.hidden) return;
-  const b = $('contact-btn').getBoundingClientRect();
-  m.style.left = `${Math.max(12, Math.min(b.left, innerWidth - m.offsetWidth - 12))}px`;
-  const above = b.top - m.offsetHeight - 6;
-  m.style.top = `${above >= 8 ? above : b.bottom + 6}px`;
-}
-function toggleContact(open, focusBtn = false) {
-  $('contact-menu').hidden = !open;
-  $('contact-btn').setAttribute('aria-expanded', String(open));
-  if (open) {
-    placeContact();
-    $('contact-menu').querySelector('button').focus();
-  } else if (focusBtn) $('contact-btn').focus();
-}
-$('contact-btn').onclick = () => toggleContact($('contact-menu').hidden);
-$('contact-menu').onclick = (e) => {
-  const b = e.target.closest('[data-contact]');
-  if (!b) return;
-  toggleContact(false, true);
-  const env = envText({ extension: extVersion(), helper, os: OS_NAME[os] || '不明', userAgent: navigator.userAgent });
-  chrome.tabs.create({ url: contactUrl(b.dataset.contact, env) });
-};
-$('contact-menu').onkeydown = (e) => {
-  if (e.key === 'Escape') toggleContact(false, true);
-  else if (e.key === 'Tab') toggleContact(false, true);
-  else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-    e.preventDefault();
-    const l = [...$('contact-menu').querySelectorAll('button')];
-    l[(l.indexOf(document.activeElement) + (e.key === 'ArrowDown' ? 1 : -1) + l.length) % l.length].focus();
+// 書きかけの内容は、送るまで（この画面を開いている間）残す
+const newDraft = () => ({ id: crypto.randomUUID(), kind: 'bug', email: '', body: '' });
+let draft = newDraft();
+let sending = false;
+const contactEnv = () => envText({ extension: extVersion(), helper, os: OS_NAME[os] || '不明', userAgent: navigator.userAgent });
+$('contact-btn').onclick = () => {
+  openModal(`<div class="chead"><h3 id="mtitle">お問い合わせ</h3><button class="iconbtn" data-close aria-label="閉じる">${svg('x')}</button></div>
+    <form class="cform" id="c-form" novalidate>
+      <div class="field"><span class="lbl">種類</span><div class="seg" role="group" aria-label="種類">${Object.entries(CONTACT_KIND)
+        .map(([k, v]) => `<button type="button" data-kind="${k}">${v.label}</button>`)
+        .join('')}</div></div>
+      <div class="field"><label for="c-body">内容<span class="req">必須</span></label><textarea class="input" id="c-body" maxlength="${CONTACT_MAX.body}" aria-describedby="c-body-err"></textarea><div class="err" id="c-body-err" role="alert"></div></div>
+      <div class="field"><label for="c-email">メールアドレス<span class="req">必須</span></label><input class="input" id="c-email" type="email" autocomplete="email" maxlength="${CONTACT_MAX.email}" placeholder="name@example.com" aria-describedby="c-email-err"><div class="err" id="c-email-err" role="alert"></div><div class="hint">お問い合わせへの返信に使います。</div></div>
+      <div class="field"><label for="c-env">動作環境<span class="opt-l">自動入力・編集できません</span></label><textarea class="input env" id="c-env" rows="4" disabled></textarea><div class="hint">原因を調べるため、バージョンと OS も一緒に送ります。ルールや保存先、ファイル名は送りません。</div></div>
+      <div id="c-fail"></div>
+      <div class="foot"><button type="button" class="btn ghost" data-close>キャンセル</button><button class="btn primary" id="c-send"></button></div>
+    </form>`);
+  const gen = modalGen;
+  const busy = (label) => {
+    $('c-send').disabled = sending;
+    $('c-send').textContent = label;
+  };
+  const paintKind = () => {
+    document.querySelectorAll('[data-kind]').forEach((b) => {
+      b.classList.toggle('on', b.dataset.kind === draft.kind);
+      b.setAttribute('aria-pressed', String(b.dataset.kind === draft.kind));
+    });
+    $('c-body').placeholder = CONTACT_KIND[draft.kind].hint;
+  };
+  const showErr = (k, text = '') => {
+    $(`c-${k}-err`).textContent = text;
+    $(`c-${k}`).classList.toggle('bad', !!text);
+    $(`c-${k}`).setAttribute('aria-invalid', String(!!text));
+  };
+  // 内容を変えたら別の問い合わせとして扱う（前の送信が届いていても、直した内容を送れるように）
+  const edit = (k, v) => {
+    draft = { ...draft, id: crypto.randomUUID(), [k]: v };
+  };
+  $('c-env').value = contactEnv();
+  for (const k of ['body', 'email']) {
+    $(`c-${k}`).value = draft[k];
+    $(`c-${k}`).oninput = (e) => {
+      edit(k, e.target.value);
+      showErr(k);
+    };
   }
+  document.querySelectorAll('[data-kind]').forEach((b) => {
+    b.onclick = () => {
+      edit('kind', b.dataset.kind);
+      paintKind();
+    };
+  });
+  paintKind();
+  busy(sending ? '送信しています…' : '送信');
+  $('c-body').focus();
+
+  $('c-form').onsubmit = async (e) => {
+    e.preventDefault();
+    if (sending) return;
+    const errs = checkContact(draft);
+    for (const k of ['body', 'email']) showErr(k, errs[k]);
+    const bad = Object.keys(errs)[0];
+    if (bad) return $(`c-${bad}`).focus();
+    const sent = draft;
+    sending = true;
+    $('c-fail').innerHTML = '';
+    busy('送信しています…');
+    const ok = await sendContact({ ...sent, env: contactEnv() });
+    sending = false;
+    if (ok && draft.id === sent.id) draft = newDraft();
+    if (gen !== modalGen) {
+      // 送信中に閉じたときは、結果だけ知らせる
+      if ($('c-send')) busy('送信');
+      return toast(ok ? 'お問い合わせを送信しました' : 'お問い合わせを送信できませんでした。書いた内容は残っています');
+    }
+    if (ok) return contactSent();
+    busy('もう一度送信');
+    $('c-fail').innerHTML = `<div class="note ngn" role="alert"><span class="i">${svg('alert')}</span><div><b>送信できませんでした</b>書いた内容は残っています。もう一度試すか、Google フォームから送ってください。
+      <div class="acts"><button type="button" class="btn ghost sm" id="c-open">${svg('open')}Google フォームを開く</button></div></div></div>`;
+    $('c-open').onclick = async () => {
+      const f = formUrl({ ...draft, env: contactEnv() });
+      if (!f.withBody) {
+        const copied = await navigator.clipboard.writeText(draft.body).then(() => true, () => false);
+        if (copied) toast('内容が長いのでコピーしました。フォームの「内容」に貼り付けてください');
+      }
+      chrome.tabs.create({ url: f.url, active: f.withBody });
+    };
+    $('c-fail').scrollIntoView({ block: 'nearest' });
+  };
 };
-document.addEventListener('click', (e) => {
-  if (!$('contact-menu').hidden && !e.target.closest('#contact-menu,#contact-btn')) toggleContact(false);
-});
-window.addEventListener('resize', placeContact);
+function contactSent() {
+  $('mbox').innerHTML = `<div class="sent"><div class="okmark">${svg('check')}</div><h3 id="mtitle">送信しました</h3><p>ありがとうございます。書いてもらったメールアドレスに返信することがあります。</p></div>
+    <div class="foot center"><button class="btn primary" data-close>閉じる</button></div>`;
+  $('mbox').querySelector('button').focus();
+}
 
 /* ---------- AI ---------- */
 $('ai-test').onclick = async () => {
@@ -720,7 +778,7 @@ document.addEventListener('click', (e) => {
 });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !$('modal').hidden) closeModal();
-  if (e.key === '/' && document.activeElement?.tagName !== 'INPUT' && location.hash !== '#dests') {
+  if (e.key === '/' && $('modal').hidden && document.activeElement?.tagName !== 'INPUT' && location.hash !== '#dests') {
     e.preventDefault();
     location.hash = '#rules';
     $('q').focus();
